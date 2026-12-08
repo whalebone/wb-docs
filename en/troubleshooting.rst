@@ -38,3 +38,44 @@ Below is a template to help you submit a valid ticket:
     - Attachments: [Screenshots and logs]
 
 You can report tickets on the helpdesk portal or by emailing support@whalebone.io.
+
+Sometimes, Whalebone engineers may ask you to collect log files from an on-premises resolver. Below are instructions to do this in a few easy steps.
+
+#. Create a text file called ``get_logs.sh`` in the user's home folder on an affected resolver.
+#. The file content is `here <bash_script_>`_.
+#. Make the file executable by running ``chmod 755 ~/get_logs.sh``.
+#. Execute the script by running ``sudo ~/get_logs.sh``.
+#. Once finished, all logs will be saved in a tar.gz file. The path to the archive will be written to the console.
+
+.. _bash_script:
+
+.. code-block:: bash
+
+    #!/bin/bash
+
+    CONTAINERS=$(docker ps -a --format '{{.Names}}')
+
+    TMP_LOGS_DIR="whalebone_logs_$(date +'%Y%m%d_%H%M%S')"
+
+    mkdir $TMP_LOGS_DIR
+    for CONTAINER in $CONTAINERS; do
+        echo "Getting logs from $CONTAINER"
+        docker logs $CONTAINER > $TMP_LOGS_DIR/$CONTAINER.log 2>&1
+    done
+
+    cp -r /var/log/whalebone $TMP_LOGS_DIR
+    cp /var/log/syslog $TMP_LOGS_DIR
+    dmesg > $TMP_LOGS_DIR/dmesg.log
+    docker ps > $TMP_LOGS_DIR/docker_ps.log
+    if [ -f /lib64/ld-linux-x86-64.so.2 ]; then
+        /lib64/ld-linux-x86-64.so.2 --help > $TMP_LOGS_DIR/ld-linux-debian.log
+    fi
+    if [ -f /lib/ld-linux-x86-64.so.2 ]; then
+        /lib/ld-linux-x86-64.so.2 --help > $TMP_LOGS_DIR/ld-linux-rhel.log
+    fi
+
+    echo "Creating an archive with log files"
+    tar -czvf $TMP_LOGS_DIR.tar.gz $TMP_LOGS_DIR
+    echo "Cleaning"
+    rm -r $TMP_LOGS_DIR
+    echo "All logs have been saved to $TMP_LOGS_DIR.tar.gz"

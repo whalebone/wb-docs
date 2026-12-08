@@ -37,7 +37,7 @@ Below is a template to help you submit a valid ticket:
     - Recent changes: [Any recent deployments or config updates]
     - Attachments: [Screenshots and logs]
 
-You can report tickets on the helpdesk portal or by emailing support@whalebone.io.
+You can report tickets on the `helpdesk portal <https://helpdesk.whalebone.io>`_ or by emailing support@whalebone.io.
 
 Sometimes, Whalebone engineers may ask you to collect log files from an on-premises resolver. Below are instructions to do this in a few easy steps.
 
@@ -48,6 +48,8 @@ Sometimes, Whalebone engineers may ask you to collect log files from an on-premi
 #. Once finished, all logs will be saved in a tar.gz file. The path to the archive will be written to the console.
 
 .. _bash_script:
+
+The content of the ``get_logs.sh`` script:
 
 .. code-block:: bash
 

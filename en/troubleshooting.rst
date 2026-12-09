@@ -39,7 +39,7 @@ Below is a template to help you submit a valid ticket:
 
 You can report tickets on the `helpdesk portal <https://helpdesk.whalebone.io>`_ or by emailing support@whalebone.io.
 
-Sometimes, Whalebone engineers may ask you to collect log files from an on-premises resolver. Below are instructions to do this in a few easy steps.
+Whalebone engineers can download logs from on-premises resolvers to investigate reported issues. However, the log download feature may become unavailable if the resolver can't connect to the cloud. In that case, Whalebone engineers may ask you to manually collect log files from an on-premises resolver and submit them via a helpdesk ticket. Below are instructions to collect logs in a few easy steps.
 
 #. Create a text file called ``get_logs.sh`` in the user's home folder on an affected resolver.
 #. The file content is `here <bash_script_>`_.

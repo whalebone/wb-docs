@@ -91,6 +91,13 @@ Další informace o produktu a společnosti jsou k dispozici na oficiálních st
    
    sso_overview
    sso_configuration
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Řešení potíží
+
+   troubleshooting
+   hos_troubleshooting
    sso_troubleshooting
 
 .. toctree::

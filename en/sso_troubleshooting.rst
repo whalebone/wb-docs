@@ -1,5 +1,5 @@
-Troubleshooting
-===============
+SSO Troubleshooting
+===================
 
 If you encounter issues with Single Sign-On, here are some common troubleshooting steps.
 

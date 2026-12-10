@@ -76,6 +76,12 @@ More information about the product and company is available on the official `Wha
    
    sso_overview
    sso_configuration
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Troubleshooting
+
+   troubleshooting
    sso_troubleshooting
 
 .. toctree::

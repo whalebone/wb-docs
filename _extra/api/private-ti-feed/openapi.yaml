@@ -1,0 +1,2590 @@
+openapi: 3.1.1
+info:
+  title: Whalebone Private TI Feed API
+  description: |
+    REST API for managing private IOC (Indicator of Compromise) feeds
+    as part of the Whalebone Threat Intelligence platform.
+
+    Allows customers to programmatically control domain blocking
+    within their exclusive feeds. All operations are processed
+    asynchronously — the API accepts the request, returns a tracking ID, and the actual
+    propagation to the feed happens in the background.
+
+    ### Workflow
+    1. **Submit** domains via `POST /deny-feeds/{feed_id}/add-domains` (or other endpoints) → receive a request `id`.
+    2. **Poll** the status via `GET /requests/{id}` until processing is complete.
+
+    ### Important: Processing vs. Propagation
+    A `success` status means the domain has been **validated and stored in the private feed**.
+    It does **not** mean the domain is immediately blocked on customer DNS resolvers.
+    After the domain is stored in the feed, Whalebone propagates the change to all resolvers —
+    this can take **several minutes** to complete.
+
+    ### Domain name format
+    Domains must be submitted as **ASCII hostnames**. Internationalized domain names (IDN) are supported
+    **only in their Punycode (A-label) form** — e.g. `xn--mnchen-3ya.de`, not `münchen.de`.
+    Unicode (U-label) input is **not** transcoded to Punycode by the API (it is only case-folded); convert
+    it to Punycode on the client side (IDNA 2008 / UTS #46) before submitting.
+
+    Each domain is sanitized in this order: trimmed of surrounding whitespace, lowercased, and stripped of
+    a **single** trailing `.` (so the absolute form `Example.COM.` becomes `example.com`). A name ending in
+    two or more dots is not an absolute name and keeps all of them. The sanitized name is what is
+    stored, sent to the threat-intelligence feed and returned in the request status.
+    It is then validated:
+    * at least two labels separated by `.` (e.g. `example.com`); no empty labels, so `example.com..`
+      (two trailing dots) is rejected with `domain contains empty label` and reported as `example.com..`;
+      likewise `..` is rejected with `domain contains empty label`
+    * each label except the top-level domain (the last label) contains only `a-z`, `0-9`, `-` and `_`;
+      it does not start or end with `-`, and `_` is allowed anywhere, including as the first or last
+      character; max 63 bytes of UTF-8, so a non-ASCII label may be reported as over-long
+      (`domain label exceeds 63 characters`) before it is reported as invalid
+    * the top-level domain contains only `a-z`, `0-9` and `-` (no `_`), does not start or end with `-`,
+      and must not be all-numeric (`foo.123`, `10.0.0` are rejected); `example.a_b` is rejected
+      with `domain label contains invalid characters` because `_` is not allowed in the top-level domain
+    * max 253 characters in total, counted after sanitization (253 characters plus a trailing dot is accepted)
+    * IP addresses are rejected
+
+    Domains that fail these rules (including Unicode domains) are marked `failed` in the request status
+    with a validation `message` (e.g. `domain label contains invalid characters`) — with two exceptions
+    enforced synchronously on `add-domains` and `replace`: an empty `domain` or one longer than
+    256 characters (counted before sanitization, so the longest legal name with its trailing dot always
+    passes) rejects the **whole request** with
+    `400 VALIDATION_FAILED` (`domains[<i>].domain must be at most 256 characters`). On `remove-domains`
+    only an empty string is rejected up front; an over-long name becomes a `failed` row
+    (`domain name exceeds 253 characters`), and a name longer than 2048 characters is reported
+    truncated, ending in `[truncated]`, with
+    `domain name exceeds supported storage length and was truncated`. A whitespace-only value, or a
+    lone `.`, passes the request check, is marked `failed` (`domain cannot be empty`) and is reported
+    with an empty `domain`.
+
+    ### Messages
+    Every `message` in a request status comes from the closed lists documented on `IOCDomainStatus.message`
+    and `IOCRequestStatus.message`. "TI" in a message stands for threat intelligence, the Whalebone
+    capability behind the private feed.
+
+    ### Request correlation
+    Service responses carry an `X-Request-Id` header; quote it to Whalebone Support (see the contact
+    below). Responses produced by the API gateway (see *Gateway responses*) may carry a different value
+    or none.
+
+    ### Check order on write endpoints
+    `415`, then body-size `413` (detected while the body is read; a JSON syntax error met earlier is
+    `400`), then `400` (JSON, unsupported characters, field validation), then domain-count `413`,
+    then `403`, then `409`, then the out-of-range-number `400`.
+
+    ### DateTime handling
+    All date-time values use [RFC 3339](https://datatracker.ietf.org/doc/html/rfc3339) format (e.g. `2026-04-18T12:00:00Z`).
+    The server accepts any valid UTC offset (e.g. `+02:00`) but normalizes and stores all timestamps in UTC.
+    Responses always return date-time values with the `Z` (UTC) suffix.
+
+    ### Authentication
+    Every request passes through the Whalebone **API gateway**, which authenticates the client.
+    Authentication requires the `Wb-Access-Key` and `Wb-Secret-Key` HTTP headers. Depending on your
+    customer environment setup, **mTLS** (client certificate) may also be enforced:
+      * **Variant A:** `Wb-Access-Key` + `Wb-Secret-Key` + **mTLS**
+      * **Variant B:** `Wb-Access-Key` + `Wb-Secret-Key` (without mTLS)
+
+    After authenticating the client, the gateway forwards the request to the service with an internal
+    token; clients never create or send it.
+
+    ### Gateway responses
+    The gateway answers some requests itself, before they reach the service. These
+    responses do not use the `ErrorResponse` envelope:
+    * `401` — JSON `{"error": "<message>"}` (schema `GatewayError`): `not authorized` when a key header is
+      missing, `invalid combination of access key and secret key` when the pair is wrong.
+    * `400` — only on environments where mTLS is enforced and no client certificate was sent: an HTML
+      page (`text/html`) containing `No required SSL certificate was sent`, not JSON.
+    * `429` — plain text `Limit exceeded` (`text/plain`) with `X-RateLimit-Limit`, `X-RateLimit-Remaining`
+      and `X-RateLimit-Reset` headers when the request rate limit is exceeded (currently 120 requests per
+      minute). Every endpoint can return it.
+    * `502`, `503`, `504` — when the gateway cannot reach the service, the body may be empty or an HTML page,
+      not JSON.
+
+  version: 1.10.0
+  contact:
+    name: Whalebone Support
+    url: https://www.whalebone.io/support
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+- url: https://{host}/api/v1
+  description: Customer API base URL
+  variables:
+    host:
+      default: your-host.example
+      description: API host. Whalebone assigns the host to each customer.
+tags:
+- name: Deny-feed
+  description: Adding/removing domains to/from private deny-feed
+- name: Status
+  description: Request status tracking
+security:
+# Wb- headers only (on environments without mTLS activated, default option)
+- WbAccessKey: []
+  WbSecretKey: []
+# mTLS is enabled only on selected environments per customer request – client cert + Wb- headers
+- MutualTLS: []
+  WbAccessKey: []
+  WbSecretKey: []
+paths:
+  '/deny-feeds/{feed_id}/add-domains':
+    post:
+      tags:
+      - Deny-feed
+      summary: Add domains to a private deny-feed
+      description: |
+        Submit domains for addition to the private deny-feed.
+        Default TLP is "amber" — share within your organization and with its clients.
+
+        **Keys:** the key `domains` is case-sensitive: it must be written in lower
+        case and may appear only once in the request object. `Domains`, `DOMAINS` or a
+        second `domains` reject the whole request with `400 VALIDATION_FAILED`. The same
+        holds for the keys `domain`, `threat_type`, `expiration` and `tlp` inside each
+        entry of `domains`: `TLP` or a second `tlp` reject the whole request, naming the
+        entry by its zero-based index (`domains[1].tlp must be written in lower case`).
+        Keys the API does not define are ignored.
+
+        **Dedup:** The server computes a fingerprint over the customer, feed,
+        request type, and canonicalized domain set including each domain's `threat_type`,
+        `tlp` and `expiration`. An identical request returns
+        `409 Conflict` with the original tracking ID **only while that original is
+        still running** (pending, or in progress) AND no older than
+        a server-side time cap (the maximum block duration). Once the original reaches a
+        terminal state, or the cap elapses, an identical request is accepted again.
+
+        **Enum leniency:** Unrecognized `threat_type` or `tlp` values are accepted
+        at submit time (201) but the affected domain will surface as `failed` in
+        `GET /requests/{id}`, not rejected with a 400. A value longer than 64
+        (`threat_type`) or 32 (`tlp`) characters rejects the whole request with
+        `400 VALIDATION_FAILED`.
+
+        **Unsupported characters:** a body containing a `\u0000` escape, an unpaired
+        UTF-16 surrogate escape (e.g. a lone `\ud800`), or bytes that are not valid
+        UTF-8 is rejected with `400 VALIDATION_FAILED`
+        (`request body contains unsupported characters`), wherever the value appears,
+        including fields the API ignores. A correctly paired surrogate escape is accepted.
+
+        **Out-of-range numbers:** a number the service cannot store (e.g. `1e1000000`),
+        wherever it appears, including fields the API ignores, is rejected with
+        `400 VALIDATION_FAILED` (`request body contains a number out of range`).
+
+        **Empty `domains`:** `domains` must contain at least one item. An empty array is
+        rejected with `400 VALIDATION_FAILED` (`domains must contain at least 1 item`);
+        a missing or `null` `domains` with `domains is empty or missing`.
+      operationId: deny-feeds-add-domains
+      parameters:
+      - $ref: '#/components/parameters/FeedId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddDomainsRequest'
+            examples:
+              all-fields:
+                summary: All optional fields specified
+                value:
+                  domains:
+                  - domain: malicious-example.com
+                    threat_type: malware
+                    tlp: amber
+                    expiration: "2026-04-18T12:00:00Z"
+                  - domain: attacker-example.com
+                    threat_type: phishing
+                    tlp: green
+              minimal:
+                summary: Only required fields — defaults applied (threat_type=blacklist, tlp=amber, no expiration)
+                value:
+                  domains:
+                  - domain: suspicious-example.com
+              mixed:
+                summary: Mix of valid and invalid domains — accepted with 201, the invalid ones are reported `failed` in the request status
+                value:
+                  domains:
+                  - domain: valid-domain.com
+                    threat_type: malware
+                  - domain: "   "
+                  - domain: not a domain!
+      responses:
+        '201':
+          description: Request accepted — domains queued for async processing
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestCreatedResponse'
+              examples:
+                in_progress:
+                  summary: All domains are being processed
+                  value:
+                    id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    status:
+                      status: in_progress
+                      message: null
+                      summary:
+                        total: 2
+                        in_progress: 2
+                        success: 0
+                        failed: 0
+        '400':
+          description: Invalid request structure
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalid-json:
+                  summary: Malformed JSON body
+                  value:
+                    status: error
+                    error_code: INVALID_REQUEST_BODY
+                    errors:
+                    - "invalid request body"
+                missing-field:
+                  summary: Missing required field
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "domains is empty or missing"
+                empty-domains:
+                  $ref: '#/components/examples/EmptyDomains'
+                unsupported-characters:
+                  $ref: '#/components/examples/UnsupportedCharacters'
+                keys-lower-case:
+                  $ref: '#/components/examples/DomainsKeyNotLowerCase'
+                keys-repeated:
+                  $ref: '#/components/examples/DomainsKeyRepeated'
+                item-keys-lower-case:
+                  $ref: '#/components/examples/DomainsItemKeyNotLowerCase'
+                item-keys-repeated:
+                  $ref: '#/components/examples/DomainsItemKeyRepeated'
+                number-out-of-range:
+                  $ref: '#/components/examples/NumberOutOfRange'
+                item-domain-missing:
+                  summary: A domain entry is empty or missing
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "domains[0].domain is empty or missing"
+                field-too-long:
+                  summary: A field exceeds its length limit
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "domains[0].domain must be at most 256 characters"
+                request-validation-failed:
+                  summary: Generic validation text — reserved, not produced by API input
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "request validation failed"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Customer does not have access to the feed
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                feed-access-denied:
+                  summary: Customer not authorized for this feed
+                  value:
+                    status: error
+                    error_code: FORBIDDEN
+                    errors:
+                    - "customer does not have access to feed"
+        '409':
+          description: |
+            Duplicate request — an identical request (same customer, feed, request
+            type, and domain set, determined by a server-computed fingerprint) is
+            still being processed and is within the dedup cap. The response includes
+            the original tracking ID so the client can poll the existing request
+            instead of resubmitting.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DuplicateRequestResponse'
+              examples:
+                dedup-hit:
+                  summary: Identical request already in progress
+                  value:
+                    error: "duplicate request"
+                    original_request_id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                    retry_after_seconds: 5
+        '413':
+          description: |
+            Request too large — the body exceeds the maximum allowed size or the
+            number of domains exceeds the per-request limit. Both limits are
+            server-configured and may change; in the `too many domains` message
+            `<N>` is the currently configured maximum. See *Check order on write
+            endpoints* in the introduction.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                body-too-large:
+                  summary: Request body exceeds maximum allowed size
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "request body too large"
+                too-many-domains:
+                  summary: Domain count exceeds per-request limit
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "too many domains: max <N> allowed"
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  '/deny-feeds/{feed_id}/remove-domains':
+    post:
+      tags:
+      - Deny-feed
+      summary: Remove domains from a private deny-feed
+      description: |
+        Submit domains for removal from the private deny-feed. The request is
+        accepted and processed **asynchronously**: a `201 Created` means the
+        removal has been *queued*, not completed. Poll `GET /requests/{id}` (the
+        URL is returned in the `Location` header) for progress and the final
+        per-domain outcome.
+
+        Removal is idempotent: a domain that is not present in the feed is
+        reported as a `success` item with the message
+        `Domain does not exist in the feed, no removal needed.` in
+        `GET /requests/{id}`, not rejected at submit time. A domain that was
+        already deactivated is reported as a plain `success` item.
+
+        **Keys:** the key `domains` is case-sensitive: it must be written in lower
+        case and may appear only once in the request object. `Domains`, `DOMAINS` or a
+        second `domains` reject the whole request with `400 VALIDATION_FAILED`. Keys
+        the API does not define are ignored.
+
+        **Dedup:** The server computes a fingerprint over the customer, feed,
+        request type, and canonicalized domain set. An identical request returns
+        `409 Conflict` with the original tracking ID **only while that original is
+        still running** (pending, or in progress) AND no older than
+        a server-side time cap (the maximum block duration). Once the original reaches a
+        terminal state, or the cap elapses, an identical request is accepted again.
+
+        **No ordering guarantee:** add-domains, remove-domains, and replace requests
+        are not ordered relative to each other. Concurrent or closely-spaced add,
+        remove, and replace requests for the same domain may be applied in any order;
+        sequencing them is the client's responsibility.
+
+        **Unsupported characters:** a body containing a `\u0000` escape, an unpaired
+        UTF-16 surrogate escape (e.g. a lone `\ud800`), or bytes that are not valid
+        UTF-8 is rejected with `400 VALIDATION_FAILED`
+        (`request body contains unsupported characters`), wherever the value appears,
+        including fields the API ignores. A correctly paired surrogate escape is accepted.
+
+        **Out-of-range numbers:** a number the service cannot store (e.g. `1e1000000`),
+        wherever it appears, including fields the API ignores, is rejected with
+        `400 VALIDATION_FAILED` (`request body contains a number out of range`).
+
+        **Empty `domains`:** `domains` must contain at least one item. An empty array is
+        rejected with `400 VALIDATION_FAILED` (`domains must contain at least 1 item`);
+        a missing or `null` `domains` with `domains is empty or missing`.
+      operationId: deny-feeds-remove-domains
+      parameters:
+      - $ref: '#/components/parameters/FeedId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DomainsListRequest'
+            examples:
+              single-domain:
+                summary: Remove a single domain
+                value:
+                  domains:
+                  - not-malicious-example.com
+              multiple-domains:
+                summary: Remove multiple domains
+                value:
+                  domains:
+                  - not-malicious-example.com
+                  - not-attacker-example.com
+      responses:
+        '201':
+          description: Revoke request accepted — domains queued for async processing
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestCreatedResponse'
+              examples:
+                in_progress:
+                  summary: All domains are queued for removal
+                  value:
+                    id: b2c3d4e5-f6a7-8901-bcde-f12345678901
+                    status:
+                      status: in_progress
+                      message: null
+                      summary:
+                        total: 2
+                        in_progress: 2
+                        success: 0
+                        failed: 0
+        '400':
+          description: Invalid request structure
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalid-json:
+                  summary: Malformed JSON body
+                  value:
+                    status: error
+                    error_code: INVALID_REQUEST_BODY
+                    errors:
+                    - "invalid request body"
+                missing-field:
+                  summary: Missing required field
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "domains is empty or missing"
+                empty-domains:
+                  $ref: '#/components/examples/EmptyDomains'
+                unsupported-characters:
+                  $ref: '#/components/examples/UnsupportedCharacters'
+                keys-lower-case:
+                  $ref: '#/components/examples/DomainsKeyNotLowerCase'
+                keys-repeated:
+                  $ref: '#/components/examples/DomainsKeyRepeated'
+                number-out-of-range:
+                  $ref: '#/components/examples/NumberOutOfRange'
+                item-empty:
+                  summary: A domain entry is empty
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "domains[0] is empty or missing"
+                request-validation-failed:
+                  summary: Generic validation text — reserved, not produced by API input
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "request validation failed"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Customer does not have access to the feed
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                feed-access-denied:
+                  summary: Customer not authorized for this feed
+                  value:
+                    status: error
+                    error_code: FORBIDDEN
+                    errors:
+                    - "customer does not have access to feed"
+        '409':
+          description: |
+            Duplicate request — an identical request (same customer, feed, request
+            type, and domain set, determined by a server-computed fingerprint) is
+            still being processed and is within the dedup cap. The response includes
+            the original tracking ID so the client can poll the existing request
+            instead of resubmitting.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DuplicateRequestResponse'
+              examples:
+                dedup-hit:
+                  summary: Identical request already in progress
+                  value:
+                    error: "duplicate request"
+                    original_request_id: "b2c3d4e5-f6a7-8901-bcde-f12345678901"
+                    retry_after_seconds: 5
+        '413':
+          description: |
+            Request too large — the body exceeds the maximum allowed size or the
+            number of domains exceeds the per-request limit. Both limits are
+            server-configured and may change; in the `too many domains` message
+            `<N>` is the currently configured maximum. See *Check order on write
+            endpoints* in the introduction.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                body-too-large:
+                  summary: Request body exceeds maximum allowed size
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "request body too large"
+                too-many-domains:
+                  summary: Domain count exceeds per-request limit
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "too many domains: max <N> allowed"
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  '/deny-feeds/{feed_id}/replace':
+    post:
+      tags:
+      - Deny-feed
+      summary: Replace the whole content of a private deny-feed (in development)
+      description: |
+        > **In development — published ahead of full rollout.** This path is
+        > documented so integrations can be prepared, but it is not yet completely
+        > wired end to end: it may be unavailable or only partially functional
+        > until the rollout finishes. The request contract below is stable. Do not
+        > depend on this endpoint for production traffic until we confirm it is live.
+
+        Submit the **full desired target state** of the private deny-feed and let
+        Whalebone compute the difference. Every submitted domain is ingested into the
+        feed (added, or updated when it is already there), and every domain currently
+        active in the feed that is **not** in the submitted set is deactivated. Both
+        sides of the operation are tracked under a single request ID.
+
+        The request is accepted and processed **asynchronously**: a `201 Created` means
+        the replace has been *queued*, not completed. Poll `GET /requests/{id}` (the URL
+        is returned in the `Location` header) for progress and the final per-domain
+        outcome; every item there carries an `action` that tells the ingested domains
+        and the deactivated ones apart.
+
+        Default TLP is "amber" — share within your organization and with its clients.
+
+        **Empty `domains`:** an empty array is valid and means "deactivate every domain
+        currently active in the feed". The `domains` key itself stays required — a
+        missing or `null` `domains` is rejected with `400`.
+
+        **Counts grow with the difference:** the `201` response counts only the
+        submitted domains, because the deactivations are computed after the request is
+        accepted. Once the difference is computed, `summary.total` in
+        `GET /requests/{id}` grows to submitted domains + computed deactivations.
+
+        **Keys:** the key `domains` is case-sensitive: it must be written in lower
+        case and may appear only once in the request object. `Domains`, `DOMAINS` or a
+        second `domains` reject the whole request with `400 VALIDATION_FAILED`. The same
+        holds for the keys `domain`, `threat_type`, `expiration` and `tlp` inside each
+        entry of `domains`: `TLP` or a second `tlp` reject the whole request, naming the
+        entry by its zero-based index (`domains[1].tlp must be written in lower case`).
+        Keys the API does not define are ignored.
+
+        **Dedup:** The server computes a fingerprint over the customer, feed,
+        request type, and canonicalized domain set including each domain's `threat_type`,
+        `tlp` and `expiration`. An identical request returns
+        `409 Conflict` with the original tracking ID **only while that original is
+        still running** (pending, or in progress) AND no older than
+        a server-side time cap (the maximum block duration). Once the original reaches a
+        terminal state, or the cap elapses, an identical request is accepted again.
+
+        **Enum leniency:** Unrecognized `threat_type` or `tlp` values are accepted
+        at submit time (201) but the affected domain will surface as `failed` in
+        `GET /requests/{id}`, not rejected with a 400. A value longer than 64
+        (`threat_type`) or 32 (`tlp`) characters rejects the whole request with
+        `400 VALIDATION_FAILED`.
+
+        **No ordering guarantee:** replace, add-domains and remove-domains requests are
+        not ordered relative to each other. Do **not** run a replace concurrently with
+        other write requests for the same feed: the target state is compared against the
+        feed content as it stands when the difference is computed, so a concurrent write
+        may be undone by the replace or may undo part of it. Wait for the previous
+        request to reach a terminal state before submitting the next one. Identical
+        requests are deduplicated (`409`) while the original is still running, but
+        sequencing non-identical writes is the client's responsibility.
+
+        **Unsupported characters:** a body containing a `\u0000` escape, an unpaired
+        UTF-16 surrogate escape (e.g. a lone `\ud800`), or bytes that are not valid
+        UTF-8 is rejected with `400 VALIDATION_FAILED`
+        (`request body contains unsupported characters`), wherever the value appears,
+        including fields the API ignores. A correctly paired surrogate escape is accepted.
+
+        **Out-of-range numbers:** a number the service cannot store (e.g. `1e1000000`),
+        wherever it appears, including fields the API ignores, is rejected with
+        `400 VALIDATION_FAILED` (`request body contains a number out of range`).
+      operationId: deny-feeds-replace-domains
+      parameters:
+      - $ref: '#/components/parameters/FeedId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DenyDomainsRequest'
+            examples:
+              target-state:
+                summary: Full target state — these domains are ingested, every other active domain is deactivated
+                value:
+                  domains:
+                  - domain: malicious-example.com
+                    threat_type: malware
+                    tlp: amber
+                    expiration: "2026-04-18T12:00:00Z"
+                  - domain: attacker-example.com
+                    threat_type: phishing
+                    tlp: green
+                  - domain: suspicious-example.com
+              empty-target-state:
+                summary: Empty target state — deactivates every active domain in the feed
+                value:
+                  domains: []
+      responses:
+        '201':
+          description: Replace request accepted — the submitted target state is queued for async processing
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestCreatedResponse'
+              examples:
+                in_progress:
+                  summary: Submitted domains queued — deactivations are added to the counts once the difference is computed
+                  value:
+                    id: e5f6a7b8-c9d0-1234-efab-345678901234
+                    status:
+                      status: in_progress
+                      message: null
+                      summary:
+                        total: 3
+                        in_progress: 3
+                        success: 0
+                        failed: 0
+                empty-target-state:
+                  summary: Empty target state accepted — nothing submitted, the whole feed will be deactivated
+                  value:
+                    id: e5f6a7b8-c9d0-1234-efab-345678901234
+                    status:
+                      status: in_progress
+                      message: null
+                      summary:
+                        total: 0
+                        in_progress: 0
+                        success: 0
+                        failed: 0
+        '400':
+          description: |
+            Invalid request structure. The `domains` key itself is required, but an
+            empty array (`[]`) is a valid value for this endpoint (see the empty
+            `domains` semantics above) — the shared validation message
+            `"domains is empty or missing"` below is what an **absent or `null`**
+            `domains` key produces, not what an empty array produces.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalid-json:
+                  summary: Malformed JSON body
+                  value:
+                    status: error
+                    error_code: INVALID_REQUEST_BODY
+                    errors:
+                    - "invalid request body"
+                missing-field:
+                  summary: The domains key is missing or null — an empty array would be accepted
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "domains is empty or missing"
+                unsupported-characters:
+                  $ref: '#/components/examples/UnsupportedCharacters'
+                keys-lower-case:
+                  $ref: '#/components/examples/DomainsKeyNotLowerCase'
+                keys-repeated:
+                  $ref: '#/components/examples/DomainsKeyRepeated'
+                item-keys-lower-case:
+                  $ref: '#/components/examples/DomainsItemKeyNotLowerCase'
+                item-keys-repeated:
+                  $ref: '#/components/examples/DomainsItemKeyRepeated'
+                number-out-of-range:
+                  $ref: '#/components/examples/NumberOutOfRange'
+                item-domain-missing:
+                  summary: A domain entry is empty or missing
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "domains[0].domain is empty or missing"
+                field-too-long:
+                  summary: A field exceeds its length limit
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "domains[0].domain must be at most 256 characters"
+                request-validation-failed:
+                  summary: Generic validation text — reserved, not produced by API input
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "request validation failed"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: |
+            Either the customer does not have access to the feed, or the customer's
+            account is not enabled for Feed Replacement; contact Whalebone to enable
+            it. The two
+            causes carry distinct `error_code` values and messages so a client (or
+            support) can tell "ask for this feature" from "ask for access to this
+            feed" — see the two examples below.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                feed-access-denied:
+                  summary: Customer not authorized for this feed
+                  value:
+                    status: error
+                    error_code: FORBIDDEN
+                    errors:
+                    - "customer does not have access to feed"
+                replacement-not-permitted:
+                  summary: Customer has access to the feed but is not enabled for Feed Replacement
+                  value:
+                    status: error
+                    error_code: FEED_REPLACEMENT_NOT_PERMITTED
+                    errors:
+                    - "customer is not permitted to perform feed replacement"
+        '409':
+          description: |
+            Duplicate request — an identical request (same customer, feed, request
+            type, and domain set, determined by a server-computed fingerprint) is
+            still being processed and is within the dedup cap. The response includes
+            the original tracking ID so the client can poll the existing request
+            instead of resubmitting.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DuplicateRequestResponse'
+              examples:
+                dedup-hit:
+                  summary: Identical request already in progress
+                  value:
+                    error: "duplicate request"
+                    original_request_id: "e5f6a7b8-c9d0-1234-efab-345678901234"
+                    retry_after_seconds: 5
+        '413':
+          description: |
+            Request too large — the body exceeds the maximum allowed size or the
+            number of domains exceeds the per-request limit. Both limits are
+            server-configured and may change; in the `too many domains` message
+            `<N>` is the currently configured maximum. See *Check order on write
+            endpoints* in the introduction.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                body-too-large:
+                  summary: Request body exceeds maximum allowed size
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "request body too large"
+                too-many-domains:
+                  summary: Domain count exceeds per-request limit
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "too many domains: max <N> allowed"
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  '/deny-feeds/{feed_id}/domains':
+    get:
+      tags:
+      - Deny-feed
+      summary: List a private deny-feed's current contents
+      description: |
+        Streams the domains currently in a private deny-feed as newline-delimited
+        JSON (`application/x-ndjson`).
+
+        Each line is a JSON object with `domain`, `expiration` (RFC3339 UTC, or
+        `null` when the domain never expires) and `threat_type`. A successful
+        stream ends with a terminal `{"end_of_stream":true}` line — its **absence**
+        means the stream was truncated and the client must retry.
+
+        Errors before the first byte (feed access denied, unknown feed) return a
+        normal JSON error. Once streaming has begun the status is fixed at 200 and
+        a mid-stream failure is signalled only by the missing terminal marker.
+      operationId: deny-feeds-list-domains
+      parameters:
+      - $ref: '#/components/parameters/FeedId'
+      responses:
+        '200':
+          description: Newline-delimited JSON stream of the feed's current domains, terminated by an end-of-stream marker on success
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+                description: One JSON object per line; a terminal {"end_of_stream":true} line marks a complete (untruncated) stream.
+              examples:
+                stream:
+                  summary: Two domains followed by the end-of-stream marker
+                  value: |
+                    {"domain":"malicious-example.com","expiration":"2026-08-01T00:00:00Z","threat_type":"malware"}
+                    {"domain":"attacker-example.com","expiration":null,"threat_type":"phishing"}
+                    {"end_of_stream":true}
+                empty:
+                  summary: Empty feed — only the end-of-stream marker
+                  value: |
+                    {"end_of_stream":true}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Customer does not have access to the feed
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                feed-access-denied:
+                  summary: Customer not authorized for this feed
+                  value:
+                    status: error
+                    error_code: FORBIDDEN
+                    errors:
+                    - "customer does not have access to feed"
+        '404':
+          description: |
+            Feed not found: threat intelligence (TI) confirmed that the feed does not
+            exist. When TI rejects the listing for another reason, the response is
+            `502` instead (see below).
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                feed-not-found:
+                  summary: Feed does not exist
+                  value:
+                    status: error
+                    error_code: RECORD_NOT_FOUND
+                    errors:
+                    - "feed not found"
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '502':
+          description: |
+            The feed could not be listed: Whalebone could not verify your access to the
+            feed, or TI rejected the listing, answered unexpectedly or broke off before the
+            first row. Nothing changed in the feed. Retrying after a short delay may help;
+            if the error persists, quote the `X-Request-Id` to Whalebone Support.
+            When a Whalebone service cannot be reached at all, the response is `500`. A
+            failure after the first row ends the `200` stream without the end-of-stream
+            marker.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                external-service:
+                  summary: A Whalebone service failed
+                  value:
+                    status: error
+                    error_code: EXTERNAL_SERVICE_ERROR
+                    errors:
+                    - "external service error"
+  '/requests/{id}':
+    get:
+      tags:
+      - Status
+      summary: Get domain request status
+      description: |
+        Retrieve the current status of a deny or revoke request by its ID.
+        The status reflects whether domains have been stored in the private feed,
+        not whether they are actively blocked on DNS resolvers (propagation to resolvers
+        happens asynchronously after the feed is updated).
+
+        Processing is asynchronous, so the counters in `summary` and the per-domain lists fill in
+        progressively — a large submission can still report domains as `in_progress` for a while
+        before the request reaches a terminal status. Poll this endpoint until it does.
+
+        ### Bulk replace requests
+        A request of type `deny-feed_replace_domains` submitted the full desired target state
+        of the feed and let Whalebone compute the difference. Its status response uses the same
+        shape as any other request, with two differences:
+
+        - every domain carries an `action` — whether it was **added to** or **removed from** the
+          feed. The field is omitted for add-domains and remove-domains requests, where `type`
+          already states the direction;
+        - the response lists **every submitted domain** — all of them are ingested, whether or not
+          the feed already held them — plus the domains the comparison decided to deactivate.
+
+        The counts therefore grow while the request runs: they start at the submitted domains and
+        gain the computed deactivations once the difference is known.
+
+        The domain lists are **not paginated**: a replace covering a large number of records
+        returns all of them in a single response.
+
+        Use `domain_details` to control the returned per-domain details: `all` (default)
+        returns every domain, `none` omits `domains` entirely, and `failed` returns only
+        domains in the terminal `failed` state.
+      operationId: getRequestStatus
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - name: domain_details
+        in: query
+        description: Per-domain details to include in the response.
+        schema:
+          type: string
+          default: all
+          enum: [all, none, failed]
+      responses:
+        '200':
+          description: Request status retrieved
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IOCRequest'
+              examples:
+                in_progress:
+                  summary: Request still being processed
+                  value:
+                    id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    feed_id: private-feed-123
+                    type: deny-feed_add_domains
+                    status:
+                      status: in_progress
+                      message: null
+                      summary:
+                        total: 2
+                        in_progress: 2
+                        success: 0
+                        failed: 0
+                    domains:
+                      success: []
+                      in_progress:
+                      - domain: malicious-example.com
+                        status:
+                          status: in_progress
+                          message: null
+                      - domain: attacker-example.com
+                        status:
+                          status: in_progress
+                          message: null
+                      failed: []
+                success:
+                  summary: All domains stored in the private feed
+                  value:
+                    id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    feed_id: private-feed-123
+                    type: deny-feed_add_domains
+                    status:
+                      status: success
+                      message: null
+                      summary:
+                        total: 2
+                        in_progress: 0
+                        success: 2
+                        failed: 0
+                    domains:
+                      success:
+                      - domain: malicious-example.com
+                        status:
+                          status: success
+                          message: null
+                      - domain: attacker-example.com
+                        status:
+                          status: success
+                          message: null
+                      in_progress: []
+                      failed: []
+                partial_success:
+                  summary: Some domains failed processing
+                  value:
+                    id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    feed_id: private-feed-123
+                    type: deny-feed_add_domains
+                    status:
+                      status: partial_success
+                      message: null
+                      summary:
+                        total: 2
+                        in_progress: 0
+                        success: 1
+                        failed: 1
+                    domains:
+                      success:
+                      - domain: malicious-example.com
+                        status:
+                          status: success
+                          message: null
+                      in_progress: []
+                      failed:
+                      - domain: "bad!label.com"
+                        status:
+                          status: failed
+                          message: "domain label contains invalid characters"
+                failed:
+                  summary: All domains failed
+                  value:
+                    id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    feed_id: private-feed-123
+                    type: deny-feed_add_domains
+                    status:
+                      status: failed
+                      message: null
+                      summary:
+                        total: 2
+                        in_progress: 0
+                        success: 0
+                        failed: 2
+                    domains:
+                      success: []
+                      in_progress: []
+                      failed:
+                      - domain: ""
+                        status:
+                          status: failed
+                          message: "domain cannot be empty"
+                      - domain: "192.168.1.1"
+                        status:
+                          status: failed
+                          message: "value is an IP address, expected domain name"
+                rejected:
+                  summary: Request rejected before processing – no per-domain entries
+                  value:
+                    id: f6a7b8c9-d0e1-2345-fabc-456789012345
+                    feed_id: private-feed-123
+                    type: deny-feed_replace_domains
+                    status:
+                      status: failed
+                      message: "the feed's current contents could not be read"
+                      summary:
+                        total: 3
+                        in_progress: 0
+                        success: 0
+                        failed: 3
+                        submitted: 3
+                        to_deactivate: 0
+                        change_set_final: false
+                    domains:
+                      success: []
+                      in_progress: []
+                      failed: []
+                deny-feed-remove:
+                  summary: Deny-feed remove-domains request – success
+                  value:
+                    id: b2c3d4e5-f6a7-8901-bcde-f12345678901
+                    feed_id: private-feed-123
+                    type: deny-feed_remove_domains
+                    status:
+                      status: success
+                      message: null
+                      summary:
+                        total: 2
+                        in_progress: 0
+                        success: 2
+                        failed: 0
+                    domains:
+                      success:
+                      - domain: not-malicious-example.com
+                        status:
+                          status: success
+                          message: null
+                      - domain: never-listed-example.com
+                        status:
+                          status: success
+                          message: "Domain does not exist in the feed, no removal needed."
+                      in_progress: []
+                      failed: []
+                replace-applying:
+                  summary: Bulk replace – difference computed, submitted domains and deactivations being applied
+                  value:
+                    id: e5f6a7b8-c9d0-1234-efab-345678901234
+                    feed_id: private-feed-123
+                    type: deny-feed_replace_domains
+                    status:
+                      status: in_progress
+                      message: null
+                      summary:
+                        total: 5
+                        in_progress: 2
+                        success: 3
+                        failed: 0
+                        submitted: 3
+                        to_deactivate: 2
+                        change_set_final: true
+                    domains:
+                      success:
+                      - domain: malicious-example.com
+                        action: add-to-deny-feed
+                        status:
+                          status: success
+                          message: null
+                      - domain: attacker-example.com
+                        action: add-to-deny-feed
+                        status:
+                          status: success
+                          message: null
+                      - domain: no-longer-malicious.com
+                        action: remove-from-deny-feed
+                        status:
+                          status: success
+                          message: null
+                      in_progress:
+                      - domain: newly-seen-example.com
+                        action: add-to-deny-feed
+                        status:
+                          status: in_progress
+                          message: null
+                      - domain: expired-example.com
+                        action: remove-from-deny-feed
+                        status:
+                          status: in_progress
+                          message: null
+                      failed: []
+                replace-success:
+                  summary: Bulk replace – every submitted domain ingested, every computed deactivation applied
+                  value:
+                    id: e5f6a7b8-c9d0-1234-efab-345678901234
+                    feed_id: private-feed-123
+                    type: deny-feed_replace_domains
+                    status:
+                      status: success
+                      message: null
+                      summary:
+                        total: 5
+                        in_progress: 0
+                        success: 5
+                        failed: 0
+                        submitted: 3
+                        to_deactivate: 2
+                        change_set_final: true
+                    domains:
+                      success:
+                      - domain: malicious-example.com
+                        action: add-to-deny-feed
+                        status:
+                          status: success
+                          message: null
+                      - domain: attacker-example.com
+                        action: add-to-deny-feed
+                        status:
+                          status: success
+                          message: null
+                      - domain: newly-seen-example.com
+                        action: add-to-deny-feed
+                        status:
+                          status: success
+                          message: null
+                      - domain: no-longer-malicious.com
+                        action: remove-from-deny-feed
+                        status:
+                          status: success
+                          message: null
+                      - domain: expired-example.com
+                        action: remove-from-deny-feed
+                        status:
+                          status: success
+                          message: null
+                      in_progress: []
+                      failed: []
+                replace-partial-success:
+                  summary: Bulk replace – some items failed, one submitted entry was invalid
+                  value:
+                    id: e5f6a7b8-c9d0-1234-efab-345678901234
+                    feed_id: private-feed-123
+                    type: deny-feed_replace_domains
+                    status:
+                      status: partial_success
+                      message: null
+                      summary:
+                        total: 6
+                        in_progress: 0
+                        success: 4
+                        failed: 2
+                        submitted: 4
+                        to_deactivate: 2
+                        change_set_final: true
+                    domains:
+                      success:
+                      - domain: malicious-example.com
+                        action: add-to-deny-feed
+                        status:
+                          status: success
+                          message: null
+                      - domain: attacker-example.com
+                        action: add-to-deny-feed
+                        status:
+                          status: success
+                          message: null
+                      - domain: no-longer-malicious.com
+                        action: remove-from-deny-feed
+                        status:
+                          status: success
+                          message: null
+                      - domain: expired-example.com
+                        action: remove-from-deny-feed
+                        status:
+                          status: success
+                          message: null
+                      in_progress: []
+                      failed:
+                      - domain: newly-seen-example.com
+                        action: add-to-deny-feed
+                        status:
+                          status: failed
+                          message: "domain processing failed"
+                      - domain: "192.168.1.1"
+                        action: add-to-deny-feed
+                        status:
+                          status: failed
+                          message: "value is an IP address, expected domain name"
+                replace-failed:
+                  summary: Bulk replace – every item failed
+                  value:
+                    id: e5f6a7b8-c9d0-1234-efab-345678901234
+                    feed_id: private-feed-123
+                    type: deny-feed_replace_domains
+                    status:
+                      status: failed
+                      message: null
+                      summary:
+                        total: 2
+                        in_progress: 0
+                        success: 0
+                        failed: 2
+                        submitted: 1
+                        to_deactivate: 1
+                        change_set_final: true
+                    domains:
+                      success: []
+                      in_progress: []
+                      failed:
+                      - domain: malicious-example.com
+                        action: add-to-deny-feed
+                        status:
+                          status: failed
+                          message: "domain processing failed"
+                      - domain: no-longer-malicious.com
+                        action: remove-from-deny-feed
+                        status:
+                          status: failed
+                          message: "domain processing failed"
+        '400':
+          description: Invalid request ID format or `domain_details` value
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalid-uuid:
+                  summary: Request ID is not a valid UUID
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "invalid request id format"
+                invalid-domain-details:
+                  summary: domain_details is not one of all, none, failed
+                  value:
+                    status: error
+                    error_code: VALIDATION_FAILED
+                    errors:
+                    - "invalid domain_details value"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: |
+            Returned only when the request exists for this customer and the customer no
+            longer holds the feed it was submitted to. A request that belongs to another
+            customer is reported as `404`, not `403`. A request that has not reached
+            processing yet, or was rejected, is not checked and answers `200`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                feed-access-denied:
+                  summary: Customer not authorized for this feed
+                  value:
+                    status: error
+                    error_code: FORBIDDEN
+                    errors:
+                    - "customer does not have access to feed"
+        '404':
+          description: Request not found
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                not-found:
+                  summary: Request ID does not exist
+                  value:
+                    status: error
+                    error_code: RECORD_NOT_FOUND
+                    errors:
+                    - "record not found"
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '502':
+          description: |
+            Whalebone could not verify your access to the feed because a Whalebone service
+            answered unexpectedly. Retrying after a short delay may help. When that service
+            cannot be reached at all, the response is `500`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                external-service:
+                  summary: Feed access could not be verified
+                  value:
+                    status: error
+                    error_code: EXTERNAL_SERVICE_ERROR
+                    errors:
+                    - "external service error"
+components:
+  securitySchemes:
+    MutualTLS:
+      type: mutualTLS
+      description: Client TLS certificate (mTLS). Optional — enforced only on environments where mTLS is enabled. When required, it is used in addition to the `Wb-Access-Key` and `Wb-Secret-Key` headers.
+    WbAccessKey:
+      type: apiKey
+      in: header
+      name: Wb-Access-Key
+      description: Customer access key, checked by the gateway. Must be sent together with `Wb-Secret-Key`.
+    WbSecretKey:
+      type: apiKey
+      in: header
+      name: Wb-Secret-Key
+      description: Customer secret key, checked by the gateway. Must be sent together with `Wb-Access-Key`.
+  headers:
+    Location:
+      description: URL of the created IOCRequest tracking resource
+      schema:
+        type: string
+        example: /api/v1/requests/a1b2c3d4-e5f6-7890-abcd-ef1234567890
+    X-Request-Id:
+      description: Correlation id of the request. Quote it to Whalebone Support.
+      schema:
+        type: string
+        example: 7f3c2a9e-5b1d-4e8a-9c6f-0a1b2c3d4e5f
+    X-RateLimit-Limit:
+      description: Request limit per window
+      schema:
+        type: integer
+    X-RateLimit-Remaining:
+      description: Requests left in the current window
+      schema:
+        type: integer
+    X-RateLimit-Reset:
+      description: Unix time at which the current window resets
+      schema:
+        type: integer
+  parameters:
+    FeedId:
+      name: feed_id
+      in: path
+      required: true
+      description: Identifier of the private feed
+      schema:
+        type: string
+        example: private-feed-123
+    RequestId:
+      name: id
+      in: path
+      required: true
+      description: Unique request ID returned when the deny or revoke request was created
+      schema:
+        type: string
+        format: uuid
+        example: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+  responses:
+    Unauthorized:
+      description: |
+        Unauthorized. The gateway answers with `GatewayError` (`{"error": "<message>"}`) when a key header
+        is missing or the key pair is invalid; check your keys.
+
+        An `ErrorResponse` means the service rejected a request the gateway had already authenticated.
+        This is a platform-side fault, not a problem with your keys: quote the `X-Request-Id` to
+        Whalebone Support. On this path `error_code` may carry a value that is not in the documented
+        list; treat every `401` `ErrorResponse` the same way, whatever its code.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/GatewayError'
+            - $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            missing-access-header:
+              summary: Wb-Access-Key header not provided (gateway)
+              value:
+                error: "not authorized"
+            missing-secret-header:
+              summary: Wb-Secret-Key header not provided (gateway)
+              value:
+                error: "not authorized"
+            invalid-credentials:
+              summary: Access key / secret key pair is invalid (gateway)
+              value:
+                error: "invalid combination of access key and secret key"
+            generic-auth-failure:
+              summary: Generic authentication failure
+              value:
+                status: error
+                error_code: UNAUTHORIZED
+                errors:
+                - "auth failed"
+    TooManyRequests:
+      description: Request rate limit exceeded (returned by the gateway). The body is plain text, not JSON.
+      headers:
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+      content:
+        text/plain:
+          schema:
+            type: string
+          examples:
+            limit-exceeded:
+              summary: Rate limit exceeded
+              value: Limit exceeded
+    UnsupportedMediaType:
+      description: |
+        Unsupported media type — only `application/json` is accepted, compared
+        case-insensitively, with parameters such as `charset` allowed. A missing
+        `Content-Type` header, one that cannot be parsed (e.g. `application/json; charset`),
+        or any other media type, is rejected.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            unsupported:
+              summary: Content-Type is not application/json
+              value:
+                status: error
+                error_code: UNSUPPORTED_MEDIA_TYPE
+                errors:
+                - "content type 'application/json' is only supported"
+    InternalServerError:
+      description: Unexpected internal error
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            generic:
+              summary: Unexpected internal error
+              value:
+                status: error
+                error_code: GENERIC_ERROR
+                errors:
+                - "unexpected error occurred"
+    BadGateway:
+      description: |
+        A Whalebone service needed to complete the request failed or answered unexpectedly. Retrying
+        after a short delay may help. A `502` from the gateway itself (service unreachable) may have an
+        empty or HTML body instead; see *Gateway responses* in the introduction.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            external-service:
+              summary: A Whalebone service failed
+              value:
+                status: error
+                error_code: EXTERNAL_SERVICE_ERROR
+                errors:
+                - "external service error"
+    ServiceUnavailable:
+      description: |
+        Service temporarily unavailable. Nothing was stored, so this response
+        carries no original_request_id and there is no request to poll. Retry the
+        same request after a short delay.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            temporarily-unavailable:
+              summary: Service temporarily unavailable — retry
+              value:
+                status: error
+                error_code: SERVICE_UNAVAILABLE
+                errors:
+                - "service temporarily unavailable, please retry"
+  examples:
+    EmptyDomains:
+      summary: The domains array is empty
+      value:
+        status: error
+        error_code: VALIDATION_FAILED
+        errors:
+        - "domains must contain at least 1 item"
+    UnsupportedCharacters:
+      summary: Body holds a \u0000 escape, an unpaired surrogate escape or invalid UTF-8
+      value:
+        status: error
+        error_code: VALIDATION_FAILED
+        errors:
+        - "request body contains unsupported characters"
+    DomainsKeyNotLowerCase:
+      summary: The domains key is written in a spelling other than lower case
+      value:
+        status: error
+        error_code: VALIDATION_FAILED
+        errors:
+        - "domains must be written in lower case"
+    DomainsKeyRepeated:
+      summary: The domains key appears more than once
+      value:
+        status: error
+        error_code: VALIDATION_FAILED
+        errors:
+        - "domains must appear only once"
+    DomainsItemKeyNotLowerCase:
+      summary: An item key is written in a spelling other than lower case
+      value:
+        status: error
+        error_code: VALIDATION_FAILED
+        errors:
+        - "domains[1].tlp must be written in lower case"
+    DomainsItemKeyRepeated:
+      summary: An item key appears more than once
+      value:
+        status: error
+        error_code: VALIDATION_FAILED
+        errors:
+        - "domains[0].domain must appear only once"
+    NumberOutOfRange:
+      summary: Body holds a number the service cannot store
+      value:
+        status: error
+        error_code: VALIDATION_FAILED
+        errors:
+        - "request body contains a number out of range"
+  schemas:
+    RequestCreatedResponse:
+      type: object
+      description: Response returned when a deny/revoke request is created.
+      required:
+      - id
+      - status
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Unique request ID for tracking the processing status via `GET /requests/{id}`
+          example: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+        status:
+          $ref: '#/components/schemas/RequestCreatedStatusResponse'
+      examples:
+      - id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+        status:
+          status: in_progress
+          message: null
+          summary:
+            total: 2
+            in_progress: 2
+            success: 0
+            failed: 0
+    GatewayError:
+      type: object
+      description: Error body produced by the gateway, not by the service. See *Gateway responses* in the introduction.
+      required:
+      - error
+      properties:
+        error:
+          type: string
+          example: not authorized
+      examples:
+      - error: "not authorized"
+      - error: "invalid combination of access key and secret key"
+    RequestCreatedStatusResponse:
+      type: object
+      description: Status of the request creation. A created request is always `in_progress`.
+      required:
+      - status
+      - message
+      - summary
+      properties:
+        status:
+          type: string
+          description: Always `in_progress` on creation. Poll `GET /requests/{id}` for the outcome.
+          enum:
+          - in_progress
+          example: in_progress
+        message:
+          type: "null"
+          description: Always `null` on creation.
+          example: null
+        summary:
+          $ref: '#/components/schemas/DomainSummary'
+      examples:
+      - status: in_progress
+        message: null
+        summary:
+          total: 2
+          in_progress: 2
+          success: 0
+          failed: 0
+    IOCDomain:
+      type: object
+      description: A single domain within a request, with its processing status.
+      required:
+      - domain
+      - status
+      properties:
+        domain:
+          type: string
+          description: |
+            Domain name as submitted, after trimming, lowercasing and removal of a single trailing
+            dot; a name longer than 2048 characters is cut and ends in `[truncated]`. Accepted IDNs are therefore in
+            Punycode (A-label) form, e.g. `xn--mnchen-3ya.de`; a rejected Unicode domain is echoed back
+            in Unicode, not converted to Punycode, with `status: failed`. Domains removed by a replace
+            request carry the name from the feed listing, which may pre-date these rules
+            (see *Domain name format* in the introduction).
+          example: malicious-example.com
+        action:
+          type: string
+          enum:
+          - add-to-deny-feed
+          - remove-from-deny-feed
+          description: |
+            Direction this domain moved. Present only for bulk replace requests
+            (`deny-feed_replace_domains`), whose domains move in both directions within a single
+            request; omitted for add-domains and remove-domains requests, where `type` already
+            states the direction.
+
+            - `add-to-deny-feed` – submitted in the payload, so it is ingested into the feed.
+            - `remove-from-deny-feed` – active in the feed but not submitted, so it is being
+              deactivated.
+
+            Submitted entries that failed validation are reported with `add-to-deny-feed`.
+          example: add-to-deny-feed
+        status:
+          $ref: '#/components/schemas/IOCDomainStatus'
+      examples:
+      - domain: malicious-example.com
+        status:
+          status: success
+          message: null
+      - domain: attacker-example.com
+        status:
+          status: in_progress
+          message: null
+      - domain: "bad!label.com"
+        status:
+          status: failed
+          message: "domain label contains invalid characters"
+      - domain: ""
+        status:
+          status: failed
+          message: "domain cannot be empty"
+      - domain: "192.168.1.1"
+        status:
+          status: failed
+          message: "value is an IP address, expected domain name"
+      - domain: rejected-domain.com
+        status:
+          status: failed
+          message: "domain processing failed"
+      - domain: no-longer-malicious.com
+        action: remove-from-deny-feed
+        status:
+          status: success
+          message: null
+    IOCDomainStatus:
+      type: object
+      description: Processing status of a single domain within the request.
+      required:
+      - status
+      - message
+      properties:
+        status:
+          type: string
+          description: |
+            Current processing status:
+            - `in_progress` – Domain is being processed.
+            - `success` – Domain has been successfully stored in the private feed.
+            - `failed` – Processing failed (see `message` for details).
+          enum:
+          - in_progress
+          - success
+          - failed
+          example: success
+        message:
+          type:
+          - string
+          - "null"
+          description: |
+            Human-readable reason, always one of the texts below. `null` unless the item is `failed`
+            or is a `success` item described below.
+
+            A `failed` item carries one of these messages:
+            - `"domain cannot be empty"`
+            - `"domain name exceeds 253 characters"`
+            - `"domain name exceeds supported storage length"`
+            - `"domain name from TI exceeds supported length and was truncated"`
+            - `"domain name exceeds supported storage length and was truncated"`
+            - `"value is an IP address, expected domain name"`
+            - `"domain must contain at least two labels"`
+            - `"domain contains empty label"`
+            - `"domain label exceeds 63 characters"`
+            - `"domain label contains invalid characters"`
+            - `"top-level domain must not be all-numeric"`
+            - `"invalid domain name"`
+            - `"TLP and threat type are required for add actions"`
+            - `"unknown TLP value"`
+            - `"unknown threat type"`
+            - `"invalid expiration format, expected RFC3339"`
+            - `"domain processing failed"`
+            - `"batch was not propagated to TI"`
+            - `"TI processing timed out"`
+            - `"TI batch failed"`
+
+            Reserved, cannot be triggered by API input: `"domain name exceeds supported storage
+            length"`, `"invalid domain name"` and `"TLP and threat type are required for add
+            actions"`.
+
+            A `success` item carries a message only when a removal found the domain absent from the
+            feed:
+            - `"Domain does not exist in the feed, no removal needed."`
+
+            A domain with several defects reports only its first failing check, in this order:
+            expiration format, domain name, `tlp`, `threat_type`.
+
+            `invalid domain name` is the fallback for a validation error with no more specific text.
+            `domain processing failed` is the text for any other failure, including one reported by the
+            threat-intelligence feed; the cause is not disclosed. An `in_progress` item has `null`.
+          example: null
+      examples:
+      - status: success
+        message: null
+      - status: success
+        message: "Domain does not exist in the feed, no removal needed."
+      - status: in_progress
+        message: null
+      - status: failed
+        message: "domain cannot be empty"
+      - status: failed
+        message: "value is an IP address, expected domain name"
+      - status: failed
+        message: "domain name exceeds 253 characters"
+      - status: failed
+        message: "domain name exceeds supported storage length"
+      - status: failed
+        message: "domain name from TI exceeds supported length and was truncated"
+      - status: failed
+        message: "domain name exceeds supported storage length and was truncated"
+      - status: failed
+        message: "domain must contain at least two labels"
+      - status: failed
+        message: "domain label contains invalid characters"
+      - status: failed
+        message: "domain label exceeds 63 characters"
+      - status: failed
+        message: "domain contains empty label"
+      - status: failed
+        message: "top-level domain must not be all-numeric"
+      - status: failed
+        message: "invalid domain name"
+      - status: failed
+        message: "domain processing failed"
+      - status: failed
+        message: "batch was not propagated to TI"
+    IOCRequest:
+      type: object
+      description: |
+        IOC request status returned by `GET /requests/{id}`. By default it includes all
+        domain statuses; `domain_details=none` omits the `domains` property and
+        `domain_details=failed` includes only failed domains.
+
+        For a bulk replace request (`deny-feed_replace_domains`) the listed domains are every
+        submitted domain plus the domains the comparison decided to deactivate, and each one
+        carries an `action` giving the direction it moved. Add-domains and remove-domains requests
+        move every domain in the direction their `type` already states, so `action` is omitted
+        from their responses.
+
+        If TI's current feed state yields a replace-removal domain exceeding the 2048-character
+        storage limit, that TI-generated item is returned as `failed`. Its `domain` is safely
+        truncated on a UTF-8 rune boundary and ends in `[truncated]`; it was not submitted by the
+        client.
+      required:
+      - id
+      - feed_id
+      - type
+      - status
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Unique request ID for tracking the deny request
+          example: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+        feed_id:
+          type: string
+          description: Identifier of the private feed
+          example: private-feed-123
+        type:
+          type: string
+          enum:
+          - deny-feed_add_domains
+          - deny-feed_remove_domains
+          - deny-feed_replace_domains
+          description: Type of request.
+          example: deny-feed_add_domains
+        status:
+          $ref: '#/components/schemas/IOCRequestStatus'
+        domains:
+          $ref: '#/components/schemas/IOCDomainsByStatus'
+          description: Omitted when `domain_details=none`.
+      examples:
+      - id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+        feed_id: private-feed-123
+        type: deny-feed_add_domains
+        status:
+          status: success
+          message: null
+          summary:
+            total: 2
+            in_progress: 0
+            success: 2
+            failed: 0
+        domains:
+          success:
+          - domain: malicious-example.com
+            status:
+              status: success
+              message: null
+          - domain: attacker-example.com
+            status:
+              status: success
+              message: null
+          in_progress: []
+          failed: []
+      - id: f6a7b8c9-d0e1-2345-fabc-456789012345
+        feed_id: private-feed-123
+        type: deny-feed_replace_domains
+        status:
+          status: failed
+          message: null
+          summary:
+            total: 1
+            in_progress: 0
+            success: 0
+            failed: 1
+            submitted: 0
+            to_deactivate: 1
+            change_set_final: true
+        domains:
+          success: []
+          in_progress: []
+          failed:
+          - domain: malformed-ti-domain-prefix...[truncated]
+            action: remove-from-deny-feed
+            status:
+              status: failed
+              message: "domain name from TI exceeds supported length and was truncated"
+      - id: e5f6a7b8-c9d0-1234-efab-345678901234
+        feed_id: private-feed-123
+        type: deny-feed_replace_domains
+        status:
+          status: success
+          message: null
+          summary:
+            total: 2
+            in_progress: 0
+            success: 2
+            failed: 0
+            submitted: 1
+            to_deactivate: 1
+            change_set_final: true
+        domains:
+          success:
+          - domain: malicious-example.com
+            action: add-to-deny-feed
+            status:
+              status: success
+              message: null
+          - domain: no-longer-malicious.com
+            action: remove-from-deny-feed
+            status:
+              status: success
+              message: null
+          in_progress: []
+          failed: []
+    IOCDomainsByStatus:
+      type: object
+      description: |
+        Domains grouped by their processing status. For a bulk replace request each bucket can
+        hold both additions and removals — read each item's `action` to tell them apart.
+      required:
+      - success
+      - in_progress
+      - failed
+      properties:
+        success:
+          type: array
+          description: Domains that have been successfully processed.
+          items:
+            $ref: '#/components/schemas/IOCDomain'
+        in_progress:
+          type: array
+          description: Domains that are still being processed.
+          items:
+            $ref: '#/components/schemas/IOCDomain'
+        failed:
+          type: array
+          description: Domains that failed processing.
+          items:
+            $ref: '#/components/schemas/IOCDomain'
+      examples:
+      - success:
+        - domain: malicious-example.com
+          status:
+            status: success
+            message: null
+        in_progress: []
+        failed: []
+      - success: []
+        in_progress:
+        - domain: malicious-example.com
+          status:
+            status: in_progress
+            message: null
+        failed: []
+      - success:
+        - domain: good-domain.com
+          status:
+            status: success
+            message: null
+        in_progress:
+        - domain: pending-domain.com
+          status:
+            status: in_progress
+            message: null
+        failed:
+        - domain: ""
+          status:
+            status: failed
+            message: "domain cannot be empty"
+      - success: []
+        in_progress: []
+        failed:
+        - domain: "192.168.1.1"
+          status:
+            status: failed
+            message: "value is an IP address, expected domain name"
+        - domain: ""
+          status:
+            status: failed
+            message: "domain cannot be empty"
+      - success: []
+        in_progress: []
+        failed:
+        - domain: unknown-tlp.com
+          status:
+            status: failed
+            message: "unknown TLP value"
+        - domain: unknown-threat.com
+          status:
+            status: failed
+            message: "unknown threat type"
+      - success:
+        - domain: good-domain.com
+          status:
+            status: success
+            message: null
+        in_progress: []
+        failed:
+        - domain: rejected-domain.com
+          status:
+            status: failed
+            message: "domain processing failed"
+    DomainSummary:
+      type: object
+      description: |
+        Summary counts of domain processing statuses within the request.
+
+        The counts cover the whole request, whatever `domain_details` selects. The `domains`
+        lists can hold fewer entries: they are empty until processing starts and stay empty for
+        a rejected request. For add-domains and remove-domains requests only `total`,
+        `in_progress`, `success` and `failed` are present.
+
+        For a bulk replace request (`deny-feed_replace_domains`) the counts span every submitted
+        domain plus the deactivations computed by Whalebone, so they grow once the difference is
+        known. `GET /requests/{id}` additionally carries three replace-only fields — `submitted`,
+        `to_deactivate` and `change_set_final` — which are absent from the `201` response and
+        from add/remove responses.
+
+        `total = in_progress + success + failed`.
+      required:
+      - total
+      - in_progress
+      - success
+      - failed
+      properties:
+        total:
+          type: integer
+          description: Total number of domains in the request.
+          example: 3
+        in_progress:
+          type: integer
+          description: Number of domains still being processed.
+          example: 0
+        success:
+          type: integer
+          description: Number of domains successfully stored in the private feed.
+          example: 2
+        failed:
+          type: integer
+          description: Number of domains that failed processing.
+          example: 1
+        submitted:
+          type: integer
+          description: |
+            Replace-only. Number of domains accepted from the request payload — the target state
+            the customer submitted, known as soon as the request is accepted, before the changes
+            to the feed are computed.
+            Absent from add-domains and remove-domains responses.
+          example: 1
+        to_deactivate:
+          type: integer
+          description: |
+            Replace-only. Number of domains Whalebone will deactivate — the computed removals
+            (domains active in the feed but not in the submitted set). `0` until the difference is
+            computed. Absent from add-domains and remove-domains responses.
+          example: 2
+        change_set_final:
+          type: boolean
+          description: |
+            Replace-only. `false` while the difference is still being computed (only `submitted` is
+            known); `true` once the difference is known and the change set stops growing. Absent
+            from add-domains and remove-domains responses.
+          example: true
+      examples:
+      - total: 2
+        in_progress: 2
+        success: 0
+        failed: 0
+      - total: 2
+        in_progress: 0
+        success: 2
+        failed: 0
+      - total: 3
+        in_progress: 0
+        success: 2
+        failed: 1
+      - total: 2
+        in_progress: 0
+        success: 0
+        failed: 2
+      - total: 5
+        in_progress: 2
+        success: 3
+        failed: 0
+        submitted: 3
+        to_deactivate: 2
+        change_set_final: true
+    IOCRequestStatus:
+      type: object
+      description: Processing status of the entire IOC request.
+      required:
+      - status
+      - message
+      - summary
+      properties:
+        status:
+          type: string
+          description: |
+            Current processing status:
+            - `in_progress` – At least one domain is still being processed.
+            - `success` – All domains have been successfully stored in the private feed.
+            - `partial_success` – Some domains were stored in the private feed, others failed (see individual domain statuses for details).
+            - `failed` – All domains failed, or the request was rejected. `message` gives the reason only for a rejected request; otherwise each domain's reason is in `domains.failed`.
+          enum:
+          - in_progress
+          - success
+          - partial_success
+          - failed
+          example: in_progress
+        message:
+          type:
+          - string
+          - "null"
+          description: |
+            Reason the request itself was rejected, one of the texts below. `null` for every request
+            that reached processing; the outcome of each domain is then in `domains`.
+            - `"request payload is not valid JSON"`
+            - `"request contains no domains"`
+            - `"request is missing the domains key"`
+            - `"request type is not supported"`
+            - `"the feed's current contents could not be read"`
+            - `"request processing failed after multiple attempts"`
+            - `"request processing failed"`
+
+            Reserved, cannot be triggered by API input: `"request payload is not valid JSON"`,
+            `"request contains no domains"`, `"request is missing the domains key"`,
+            `"request type is not supported"` and `"request processing failed"`.
+
+            A rejected request has no per-domain entries: `domains` is empty and every submitted
+            domain is counted as `failed` in `summary`. It is kept for a limited, server-configured
+            time counted from submission (minutes); `GET /requests/{id}` then returns
+            `404 RECORD_NOT_FOUND`. A request rejected late in processing may be removed shortly
+            after it turns `failed`.
+          example: null
+        summary:
+          $ref: '#/components/schemas/DomainSummary'
+      examples:
+      - status: in_progress
+        message: null
+        summary:
+          total: 2
+          in_progress: 2
+          success: 0
+          failed: 0
+      - status: success
+        message: null
+        summary:
+          total: 2
+          in_progress: 0
+          success: 2
+          failed: 0
+      - status: partial_success
+        message: null
+        summary:
+          total: 3
+          in_progress: 0
+          success: 2
+          failed: 1
+      - status: failed
+        message: null
+        summary:
+          total: 2
+          in_progress: 0
+          success: 0
+          failed: 2
+    AddDomainsRequest:
+      description: Request body for add-domains — `DenyDomainsRequest` with at least one domain.
+      allOf:
+      - $ref: '#/components/schemas/DenyDomainsRequest'
+      - type: object
+        properties:
+          domains:
+            minItems: 1
+    DenyDomainsRequest:
+      type: object
+      description: Request body carrying deny-feed domains with their attributes — used by add-domains and replace.
+      required:
+      - domains
+      properties:
+        domains:
+          type: array
+          description: List of domains to deny
+          items:
+            type: object
+            required:
+            - domain
+            properties:
+              domain:
+                type: string
+                minLength: 1
+                maxLength: 256
+                description: |
+                  Single domain to deny. ASCII hostname only — IDNs must be in Punycode
+                  (A-label) form, e.g. `xn--mnchen-3ya.de`; Unicode domains are marked `failed`
+                  (see *Domain name format* in the introduction).
+                example: malicious-example.com
+              threat_type:
+                type: string
+                enum:
+                - malware
+                - blacklist
+                - compromised
+                - coinminer
+                - c&c
+                - phishing
+                - spam
+                description: |
+                  MITRE ATT&CK/TACTICS classification of the provided IoC.
+                  Whalebone maps each value to its own threat classification.
+                  Case-sensitive: `Malware` is not `malware`.
+                  Values outside this enum are accepted at submit time (201) but the
+                  domain will be marked `failed` in the request status, not rejected
+                  with a 400. If omitted, defaults to `blacklist`.
+                example: blacklist
+                default: blacklist
+              expiration:
+                type:
+                - string
+                - "null"
+                format: date-time
+                maxLength: 35
+                description: |
+                  Expiration date and time in RFC 3339 format (e.g. `2026-04-18T12:00:00Z`),
+                  with optional fractional seconds and either `Z` or a numeric UTC offset
+                  (e.g. `2026-04-18T14:00:00.123456789+02:00`). The `T` separator and `Z` must
+                  be upper-case; otherwise the request answers 201 and the domain is marked `failed`
+                  with `invalid expiration format, expected RFC3339`. The server normalizes to UTC.
+                  At most 35 characters — a longer value rejects the whole request with
+                  `400 VALIDATION_FAILED` (`domains[<i>].expiration must be at most 35 characters`).
+                  If not provided, `null`, or an empty string, the domain has no expiration.
+                example: "2026-04-18T12:00:00Z"
+              tlp:
+                type: string
+                description: |
+                  Traffic Light Protocol 2.0 – attribute whether the domain can be shared
+                  with other customers / propagated to Global TI DB.
+                  Case-sensitive: `AMBER` is not `amber`.
+                  Values outside this enum are accepted at submit time (201) but the
+                  domain will be marked `failed` in the request status, not rejected
+                  with a 400. If omitted, defaults to `amber`.
+                enum:
+                - red
+                - amber
+                - amber+strict
+                - green
+                - clear
+                example: amber
+                default: amber
+      examples:
+      - domains:
+        - domain: malicious-example.com
+          threat_type: malware
+          tlp: amber
+          expiration: "2026-04-18T12:00:00Z"
+        - domain: attacker-example.com
+          threat_type: phishing
+          tlp: green
+      - domains:
+        - domain: suspicious-example.com
+      - domains:
+        - domain: temporary-threat.com
+          threat_type: c&c
+          tlp: red
+          expiration: "2026-06-01T00:00:00Z"
+      - domains:
+        - domain: malware-host.com
+          threat_type: malware
+        - domain: blocked-domain.com
+          threat_type: blacklist
+        - domain: compromised-site.com
+          threat_type: compromised
+        - domain: miner-pool.com
+          threat_type: coinminer
+        - domain: cc-server.com
+          threat_type: c&c
+        - domain: phishing-page.com
+          threat_type: phishing
+        - domain: spam-sender.com
+          threat_type: spam
+      - domains:
+        - domain: red-only.com
+          threat_type: malware
+          tlp: red
+        - domain: amber-restricted.com
+          threat_type: malware
+          tlp: amber
+        - domain: amber-strict-org.com
+          threat_type: malware
+          tlp: amber+strict
+        - domain: green-shared.com
+          threat_type: malware
+          tlp: green
+        - domain: clear-public.com
+          threat_type: malware
+          tlp: clear
+    DomainsListRequest:
+      type: object
+      description: Request body containing a simple list of domain names (used for remove-domains endpoints).
+      required:
+      - domains
+      properties:
+        domains:
+          type: array
+          minItems: 1
+          description: List of domain names
+          items:
+            type: string
+            minLength: 1
+            description: |
+              ASCII hostname only — IDNs must be in Punycode (A-label) form, e.g. `xn--mnchen-3ya.de`;
+              Unicode domains are marked `failed` (see *Domain name format* in the introduction).
+          example:
+          - malicious-example.com
+          - attacker-example.com
+      examples:
+      - domains:
+        - not-malicious-example.com
+      - domains:
+        - not-malicious-example.com
+        - not-attacker-example.com
+        - false-positive.com
+    DuplicateRequestResponse:
+      type: object
+      description: |
+        Response returned when a duplicate request is detected (409 Conflict).
+        The body intentionally differs from `ErrorResponse` — it carries the
+        original tracking ID and a retry hint instead of the standard error shape.
+      required:
+      - error
+      - original_request_id
+      - retry_after_seconds
+      properties:
+        error:
+          type: string
+          description: Human-readable error description.
+          example: "duplicate request"
+        original_request_id:
+          type: string
+          format: uuid
+          description: ID of the already-accepted request that matches the fingerprint. Use this to poll `GET /requests/{id}`.
+          example: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+        retry_after_seconds:
+          type: integer
+          description: Constant poll hint in seconds (poll GET /requests/{original_request_id}). NOT the dedup cap — the original may reach a terminal state sooner.
+          example: 5
+      examples:
+      - error: "duplicate request"
+        original_request_id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+        retry_after_seconds: 5
+    ErrorResponse:
+      type: object
+      description: Standard error response returned by all API endpoints.
+      required:
+      - status
+      - error_code
+      - errors
+      properties:
+        status:
+          type: string
+          description: Always `"error"` for error responses.
+          enum:
+          - error
+          example: error
+        error_code:
+          type: string
+          description: |
+            Machine-readable error code for programmatic handling:
+            - `UNAUTHORIZED` — Authentication failed (`auth failed`).
+            - `FORBIDDEN` — Customer does not have access to the requested resource.
+            - `FEED_REPLACEMENT_NOT_PERMITTED` — Customer has access to the feed, but the customer's
+              account is not enabled for Feed Replacement (`POST .../replace` only).
+            - `VALIDATION_FAILED` — Request body validation failed.
+            - `UNSUPPORTED_MEDIA_TYPE` — Content-Type is not `application/json`.
+            - `INVALID_REQUEST_BODY` — Request body is empty, is not valid JSON, has a value of the
+              wrong JSON type (e.g. `domains` not an array, or the add-domains shape sent to
+              remove-domains), or is followed by a second JSON value.
+            - `RECORD_NOT_FOUND` — Requested resource does not exist.
+            - `EXTERNAL_SERVICE_ERROR` — A Whalebone service needed for the request failed.
+            - `SERVICE_UNAVAILABLE` — Temporarily unavailable, nothing stored; retry after a short delay.
+            - `GENERIC_ERROR` — Unexpected internal error, or an unknown route or a wrong HTTP method
+              on a documented route (`404`, `Not Found`). Under `/deny-feeds` and `/requests`
+              authentication runs first, so such a request without valid credentials answers `401`.
+
+            A `401` `ErrorResponse` may carry a code outside this list; see the `401` response.
+          enum:
+          - UNAUTHORIZED
+          - FORBIDDEN
+          - FEED_REPLACEMENT_NOT_PERMITTED
+          - VALIDATION_FAILED
+          - UNSUPPORTED_MEDIA_TYPE
+          - INVALID_REQUEST_BODY
+          - RECORD_NOT_FOUND
+          - EXTERNAL_SERVICE_ERROR
+          - SERVICE_UNAVAILABLE
+          - GENERIC_ERROR
+        errors:
+          type: array
+          description: |
+            List of human-readable error messages. Besides the fixed texts shown in the examples, these
+            templated texts belong to the catalogue (`<path>` is the JSON path of the offending field, e.g. `domains[0].domain`):
+            - `"<path> is empty or missing"`
+            - `"<path> must be at most <n> characters"` — limits: `domain` 256, `threat_type` 64,
+              `expiration` 35, `tlp` 32 characters
+            - `"domains must contain at least 1 item"`
+            - `"<path> is invalid"`
+            - `"too many domains: max <N> allowed"`
+            - `"request validation failed"`
+            - `"invalid domain_details value"`
+
+            Reserved, cannot be triggered by API input: `"<path> is invalid"` and
+            `"request validation failed"`.
+          items:
+            type: string
+          example:
+          - "domains is empty or missing"
+      examples:
+      - status: error
+        error_code: VALIDATION_FAILED
+        errors:
+        - "domains is empty or missing"
+      - status: error
+        error_code: INVALID_REQUEST_BODY
+        errors:
+        - "invalid request body"
+      - status: error
+        error_code: UNAUTHORIZED
+        errors:
+        - "auth failed"
+      - status: error
+        error_code: FORBIDDEN
+        errors:
+        - "customer does not have access to feed"
+      - status: error
+        error_code: RECORD_NOT_FOUND
+        errors:
+        - "record not found"
+      - status: error
+        error_code: UNSUPPORTED_MEDIA_TYPE
+        errors:
+        - "content type 'application/json' is only supported"
+      - status: error
+        error_code: EXTERNAL_SERVICE_ERROR
+        errors:
+        - "external service error"
+      - status: error
+        error_code: GENERIC_ERROR
+        errors:
+        - "unexpected error occurred"
+      - status: error
+        error_code: GENERIC_ERROR
+        errors:
+        - "Not Found"

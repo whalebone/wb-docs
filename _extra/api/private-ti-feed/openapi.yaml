@@ -18,7 +18,7 @@ info:
     A `success` status means the domain has been **validated and stored in the private feed**.
     It does **not** mean the domain is immediately blocked on customer DNS resolvers.
     After the domain is stored in the feed, Whalebone propagates the change to all resolvers —
-    this can take **several minutes** to complete.
+    this usually completes within **seconds**; it can take up to several minutes.
 
     ### Domain name format
     Domains must be submitted as **ASCII hostnames**. Internationalized domain names (IDN) are supported
@@ -68,9 +68,14 @@ info:
     or none.
 
     ### Check order on write endpoints
+    When a write request has more than one problem, the API reports the first one in this order:
     `415`, then body-size `413` (detected while the body is read; a JSON syntax error met earlier is
     `400`), then `400` (JSON, unsupported characters, field validation), then domain-count `413`,
     then `403`, then `409`, then the out-of-range-number `400`.
+
+    Both `413` limits are server-configured and may change; the `too many domains` message names
+    the configured maximum. Currently a request may carry at most 500,000 domains and a request
+    body may be at most 80 MiB.
 
     ### DateTime handling
     All date-time values use [RFC 3339](https://datatracker.ietf.org/doc/html/rfc3339) format (e.g. `2026-04-18T12:00:00Z`).
@@ -79,8 +84,9 @@ info:
 
     ### Authentication
     Every request passes through the Whalebone **API gateway**, which authenticates the client.
-    Authentication requires the `Wb-Access-Key` and `Wb-Secret-Key` HTTP headers. Depending on your
-    customer environment setup, **mTLS** (client certificate) may also be enforced:
+    Authentication requires the `Wb-Access-Key` and `Wb-Secret-Key` HTTP headers. **mTLS** (client
+    certificate) may be enforced per customer request, in addition to the headers. Without such a
+    request, the access key and secret key alone authenticate the client:
       * **Variant A:** `Wb-Access-Key` + `Wb-Secret-Key` + **mTLS**
       * **Variant B:** `Wb-Access-Key` + `Wb-Secret-Key` (without mTLS)
 
@@ -92,15 +98,15 @@ info:
     responses do not use the `ErrorResponse` envelope:
     * `401` — JSON `{"error": "<message>"}` (schema `GatewayError`): `not authorized` when a key header is
       missing, `invalid combination of access key and secret key` when the pair is wrong.
-    * `400` — only on environments where mTLS is enforced and no client certificate was sent: an HTML
-      page (`text/html`) containing `No required SSL certificate was sent`, not JSON.
+    * `400` — only where mTLS is enforced per customer request and no client certificate was sent: an
+      HTML page (`text/html`) containing `No required SSL certificate was sent`, not JSON.
     * `429` — plain text `Limit exceeded` (`text/plain`) with `X-RateLimit-Limit`, `X-RateLimit-Remaining`
       and `X-RateLimit-Reset` headers when the request rate limit is exceeded (currently 120 requests per
       minute). Every endpoint can return it.
     * `502`, `503`, `504` — when the gateway cannot reach the service, the body may be empty or an HTML page,
       not JSON.
 
-  version: 1.10.0
+  version: 1.10.1
   contact:
     name: Whalebone Support
     url: https://www.whalebone.io/support
@@ -333,10 +339,11 @@ paths:
         '413':
           description: |
             Request too large — the body exceeds the maximum allowed size or the
-            number of domains exceeds the per-request limit. Both limits are
-            server-configured and may change; in the `too many domains` message
-            `<N>` is the currently configured maximum. See *Check order on write
-            endpoints* in the introduction.
+            number of domains exceeds the per-request limit. Currently a request
+            may carry at most 500,000 domains and a request body may be at most
+            80 MiB. Both limits are server-configured and may change; in the
+            `too many domains` message `<N>` is the currently configured maximum.
+            See *Check order on write endpoints* in the introduction.
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-Request-Id'
@@ -554,10 +561,11 @@ paths:
         '413':
           description: |
             Request too large — the body exceeds the maximum allowed size or the
-            number of domains exceeds the per-request limit. Both limits are
-            server-configured and may change; in the `too many domains` message
-            `<N>` is the currently configured maximum. See *Check order on write
-            endpoints* in the introduction.
+            number of domains exceeds the per-request limit. Currently a request
+            may carry at most 500,000 domains and a request body may be at most
+            80 MiB. Both limits are server-configured and may change; in the
+            `too many domains` message `<N>` is the currently configured maximum.
+            See *Check order on write endpoints* in the introduction.
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-Request-Id'
@@ -594,13 +602,16 @@ paths:
     post:
       tags:
       - Deny-feed
-      summary: Replace the whole content of a private deny-feed (in development)
+      summary: Replace the whole content of a private deny-feed (experimental)
       description: |
-        > **In development — published ahead of full rollout.** This path is
-        > documented so integrations can be prepared, but it is not yet completely
-        > wired end to end: it may be unavailable or only partially functional
-        > until the rollout finishes. The request contract below is stable. Do not
-        > depend on this endpoint for production traffic until we confirm it is live.
+        > **Experimental — approval from Whalebone needed.** This endpoint has
+        > performance limitations and is designed for a low number of domains. See
+        > *Usage* below before you integrate it.
+
+        **Usage:** Feed Replacement is not intended for use at scale. Discuss your use
+        case with Whalebone Support (see the contact details of this reference) and get
+        approval from Whalebone before you start using it, so that the expected volume
+        can be reviewed for performance and stability.
 
         Submit the **full desired target state** of the private deny-feed and let
         Whalebone compute the difference. Every submitted domain is ingested into the
@@ -846,10 +857,11 @@ paths:
         '413':
           description: |
             Request too large — the body exceeds the maximum allowed size or the
-            number of domains exceeds the per-request limit. Both limits are
-            server-configured and may change; in the `too many domains` message
-            `<N>` is the currently configured maximum. See *Check order on write
-            endpoints* in the introduction.
+            number of domains exceeds the per-request limit. Currently a request
+            may carry at most 500,000 domains and a request body may be at most
+            80 MiB. Both limits are server-configured and may change; in the
+            `too many domains` message `<N>` is the currently configured maximum.
+            See *Check order on write endpoints* in the introduction.
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-Request-Id'
@@ -1022,6 +1034,9 @@ paths:
 
         The domain lists are **not paginated**: a replace covering a large number of records
         returns all of them in a single response.
+
+        Feed Replacement is experimental and needs approval from Whalebone: contact Whalebone Support
+        before you start using it (see *Usage* on `POST /deny-feeds/{feed_id}/replace`).
 
         Use `domain_details` to control the returned per-domain details: `all` (default)
         returns every domain, `none` omits `domains` entirely, and `failed` returns only
@@ -1464,7 +1479,7 @@ components:
   securitySchemes:
     MutualTLS:
       type: mutualTLS
-      description: Client TLS certificate (mTLS). Optional — enforced only on environments where mTLS is enabled. When required, it is used in addition to the `Wb-Access-Key` and `Wb-Secret-Key` headers.
+      description: Client TLS certificate (mTLS). Optional — mTLS may be enforced per customer request. When enforced, it is used in addition to the `Wb-Access-Key` and `Wb-Secret-Key` headers.
     WbAccessKey:
       type: apiKey
       in: header

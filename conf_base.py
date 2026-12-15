@@ -22,7 +22,11 @@
 
 import os
 import importlib.util
+import re
 import shutil
+
+from sphinx.application import Sphinx
+from sphinx.errors import SphinxError
 
 # -- General configuration ------------------------------------------------
 
@@ -42,8 +46,92 @@ def create_index():
         pass
     shutil.copyfile(index_rst_lang, index_rst)
 
-def setup(app):
-    app.tags.add(get_product())
+_PRODUCT = get_product()
+# The Private TI Feed API reference is published for these products, in every language.
+_HAS_PRIVATE_TI_FEED = _PRODUCT in ('Immunity', 'Aura', 'DNS4GOV')
+_EXTRA_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), '_extra')
+
+if _HAS_PRIVATE_TI_FEED:
+    html_extra_path = [_EXTRA_DIR]
+    # The ePub builder also copies html_extra_path; the reference is HTML-only.
+    epub_exclude_files = [
+        os.path.relpath(os.path.join(root, name), _EXTRA_DIR)
+        for root, _, names in os.walk(_EXTRA_DIR)
+        for name in names
+    ]
+
+# Text between these markers is kept for the products that publish the reference
+# and dropped for every other product. Unlike an `only` block, it can extend a
+# list by single items and leaves no empty toctree list in the sidebar of the
+# other products.
+_PRIVATE_TI_FEED_START = '.. private-ti-feed-start'
+_PRIVATE_TI_FEED_END = '.. private-ti-feed-end'
+_PRIVATE_TI_FEED = re.compile(
+    rf'^{re.escape(_PRIVATE_TI_FEED_START)}\n\n(.*?)^{re.escape(_PRIVATE_TI_FEED_END)}\n\n',
+    re.S | re.M)
+_PRIVATE_TI_FEED_LEFTOVER = re.compile(r'^[ \t]*\.\.[ \t]*private[-_ ]?ti[-_ ]?feed.*$', re.I | re.M)
+# A toctree entry must be a document name or an absolute URL, and the published
+# URL contains the language and the product, so the block names it through this placeholder.
+_PRIVATE_TI_FEED_URL_PLACEHOLDER = '@PRIVATE_TI_FEED_URL@'
+
+
+def _reject_stray_at_sign(docname: str, block: str) -> None:
+    stray = next(
+        (line.strip() for line in block.replace(_PRIVATE_TI_FEED_URL_PLACEHOLDER, '').splitlines()
+         if '@' in line), None)
+    if stray:
+        raise SphinxError(
+            f"{docname}: '@' in the marker block outside '{_PRIVATE_TI_FEED_URL_PLACEHOLDER}', in: "
+            f"{stray!r}; the block may use '@' only in that placeholder, so this is taken for a "
+            "misspelled one (README.md, 'Private TI Feed API reference')")
+
+
+def _private_ti_feed_blocks(app: Sphinx, docname: str, source: list[str]) -> None:
+    for block in _PRIVATE_TI_FEED.findall(source[0]):
+        _reject_stray_at_sign(docname, block)
+    source[0] = _PRIVATE_TI_FEED.sub(
+        lambda m: m.group(1) if _HAS_PRIVATE_TI_FEED else '', source[0])
+    stray_marker = _PRIVATE_TI_FEED_LEFTOVER.search(source[0])
+    if stray_marker:
+        raise SphinxError(
+            f"{docname}: unmatched, misspelled or malformed marker '{stray_marker.group(0).strip()}'; "
+            f"expected '{_PRIVATE_TI_FEED_START}' and '{_PRIVATE_TI_FEED_END}', "
+            "each on its own line, followed by a blank line, and every start needs an end")
+    if _HAS_PRIVATE_TI_FEED:
+        url = (f'https://docs.whalebone.io/{app.config.language}/{_PRODUCT.lower()}'
+               '/api/private-ti-feed/index.html')
+        source[0] = source[0].replace(_PRIVATE_TI_FEED_URL_PLACEHOLDER, url)
+    elif _PRIVATE_TI_FEED_URL_PLACEHOLDER in source[0]:
+        raise SphinxError(
+            f"{docname}: '{_PRIVATE_TI_FEED_URL_PLACEHOLDER}' is outside the marker block; it belongs "
+            f"between '{_PRIVATE_TI_FEED_START}' and '{_PRIVATE_TI_FEED_END}'")
+
+
+# The reference is copied verbatim into every language; only its link back to the
+# documentation is translated, after the copy.
+_PRIVATE_TI_FEED_BACK_LINK = '&larr; Whalebone Documentation'
+_PRIVATE_TI_FEED_BACK_LINK_TRANSLATIONS = {
+    'cs': '<span lang="cs">&larr; Dokumentace Whalebone</span>',
+}
+
+
+def _translate_private_ti_feed_back_link(app: Sphinx, exception: Exception | None) -> None:
+    translation = _PRIVATE_TI_FEED_BACK_LINK_TRANSLATIONS.get(app.config.language)
+    if exception or not _HAS_PRIVATE_TI_FEED or not translation or app.builder.format != 'html':
+        return
+    page = os.path.join(app.outdir, 'api', 'private-ti-feed', 'index.html')
+    with open(page, encoding='utf-8') as f:
+        html = f.read()
+    if html.count(_PRIVATE_TI_FEED_BACK_LINK) != 1:
+        raise SphinxError(f"{page}: expected the back link '{_PRIVATE_TI_FEED_BACK_LINK}' exactly once")
+    with open(page, 'w', encoding='utf-8') as f:
+        f.write(html.replace(_PRIVATE_TI_FEED_BACK_LINK, translation))
+
+
+def setup(app: Sphinx) -> None:
+    app.tags.add(_PRODUCT)
+    app.connect('source-read', _private_ti_feed_blocks)
+    app.connect('build-finished', _translate_private_ti_feed_back_link)
 
 rst_prolog = f""".. |product| replace:: {get_product()}"""
 

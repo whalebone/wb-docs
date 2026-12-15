@@ -7,14 +7,37 @@
   <title>Whalebone Private TI Feed API</title>
   <style>
     body { margin: 0; padding: 0; }
-    .docs-bar { padding: 8px 16px; border-bottom: 1px solid #e1e4e8; background: #fff; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-    .docs-bar a { color: #2980b9; text-decoration: none; }
+    .docs-bar { display: flex; align-items: center; gap: 16px; padding: 8px 16px; background: #00B9BE; font: 600 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .docs-bar img { display: block; height: 28px; }
+    .docs-bar a { color: #fff; text-decoration: none; }
     .docs-bar a:hover, .docs-bar a:focus { text-decoration: underline; }
+    /* Redoc injects its own :root and .dark rules after this sheet; the doubled :root outranks them. */
+    :root:root {
+      --sidebar-bg-color: #343131;
+      --sidebar-border-color: #343131;
+      --sidebar-text-color: #d9d9d9;
+      --menu-item-color-hover: #fff;
+      --menu-item-bg-color-hover: #4e4a4a;
+      --menu-item-color-active: #404040;
+      --menu-item-color-active-hover: #404040;
+      --menu-item-bg-color-active: #e3e3e3;
+      --menu-item-bg-color-active-hover: #e3e3e3;
+    }
+    :root:root:has(.redoc.light) { --link-color-primary-palette: #2980b9; }
+    [data-component-name="Menu/Menu"], [data-component-name="Sidebar/SidebarActions"] {
+      --tree-content-color-default: #d9d9d9;
+      --tree-content-color-hover: #fff;
+      --icon-color-primary: #d9d9d9;
+      --icon-color-secondary: #d9d9d9;
+    }
+    :root:root [data-component-name="Menu/Menu"] [data-active="false"] .tag-post { --tag-color: #7fa9ff; }
+    :root:root [data-component-name="Menu/Menu"] [data-active="true"] .tag-post { --tag-color: #1550c8; }
+    :root:root [data-component-name="Menu/Menu"] [data-active="true"] .tag-get { --tag-color: #12703d; }
     span:has(> a[href^="https://redocly.com/redoc"]) { display: none; }
   </style>
 </head>
 <body>
-  <nav class="docs-bar" aria-label="Documentation"><a href="../../api_integration.html">&larr; Whalebone Documentation</a></nav>
+  <nav class="docs-bar" aria-label="Documentation"><img src="../../_static/whalebone_logo_white.png" alt=""><a href="../../api_integration.html">&larr; Whalebone Documentation</a></nav>
   <redoc spec-url="openapi.yaml" disable-telemetry="true"></redoc>
   <noscript>This API reference needs JavaScript. The raw specification is available as <a href="openapi.yaml">openapi.yaml</a>.</noscript>
   <script type="module" src="redoc.standalone.js"></script>

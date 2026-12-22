@@ -1,6 +1,6 @@
 openapi: 3.1.1
 info:
-  title: Whalebone Private TI Feed API
+  title: Private feeds API
   description: |
     REST API for managing private IOC (Indicator of Compromise) feeds
     as part of the Whalebone Threat Intelligence platform.
@@ -106,7 +106,7 @@ info:
     * `502`, `503`, `504` — when the gateway cannot reach the service, the body may be empty or an HTML page,
       not JSON.
 
-  version: 1.10.1
+  version: 1.10.2
   contact:
     name: Whalebone Support
     url: https://www.whalebone.io/support

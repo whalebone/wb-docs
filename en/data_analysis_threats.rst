@@ -57,7 +57,7 @@ Filtering Options
 
 .. only:: Aura or Peacemaker
 
-  .. tip:: The device ID has been assigned by the customer using the Retail API. The list of devices is in the **Retail** section of the portal.
+  .. tip:: The device ID has been assigned by the customer using the Subscriptions API. The list of devices is in the **Retail** section of the portal.
 
 CSV Export
 ~~~~~~~~~~

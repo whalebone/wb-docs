@@ -13,15 +13,21 @@ API Integration
   Whalebone APIs are a practical way to read the data gathered by Whalebone services and to automate the configuration of various services.
   The API documentation has three separate schemas. One for getting the events from Whalebone, one for getting and configuring the settings, and one for managing domains in your private threat intelligence deny-feed.
 
-* If you want to retrieve incidents, DNS traffic data, audit logs, Identity Protection incidents, and resolver metrics use `this schema. <https://apidocs.whalebone.io/public/>`__
+* **Reporting API**
 
-* If you want to configure the resolver, update policies, add domains to allow/deny lists or get the settings, use `this schema. <https://portal.whalebone.io/api/public/v1/doc>`__  
+  If you want to retrieve incidents, DNS traffic data, audit logs, Identity Protection incidents, and resolver metrics use the `Reporting API. <https://apidocs.whalebone.io/public/>`__
+
+* **Policy API**
+
+  If you want to configure the resolver, update policies, add domains to allow/deny lists or get the settings, use the `Policy API. <https://portal.whalebone.io/api/public/v1/doc>`__  
 
 .. private-ti-feed-start
 
-* If you want to manage domains in your private threat intelligence deny-feed, use the `Private TI Feed API reference. <@PRIVATE_TI_FEED_URL@>`__
+* **Private feeds API**
 
-  For the Private TI Feed API, Whalebone provides everything you need to call it: the API host,
+  If you want to manage domains in your private threat intelligence deny-feed, use the `Private feeds API reference. <@PRIVATE_TI_FEED_URL@>`__
+
+  For the Private feeds API, Whalebone provides everything you need to call it: the API host,
   the access key and secret key, the ID of each of your feeds, and, where mTLS is enforced at
   your request, the client certificate. Contact `Whalebone support <https://www.whalebone.io/support>`__
   to get them. You do not generate these keys in the portal: the **API keys** steps below apply to
@@ -30,7 +36,7 @@ API Integration
 .. toctree::
    :hidden:
 
-   Private TI Feed API <@PRIVATE_TI_FEED_URL@>
+   Private feeds API <@PRIVATE_TI_FEED_URL@>
 
 .. private-ti-feed-end
 

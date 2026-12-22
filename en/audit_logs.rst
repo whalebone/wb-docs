@@ -32,4 +32,4 @@ Within the Admin Portal, administrators can browse and filter logged events. Adm
 API Access
 ==========
 
-The audit logs can also be accessed programmatically via the Whalebone public API. This allows for integration with external monitoring and logging systems, enabling automated analysis and alerting based on audit events. API access to audit logs is subject to the same RBAC restrictions as the Admin Portal, ensuring that only authorized users can retrieve sensitive audit information. The API documentation is available in :ref:`API Integration<API Integration>`.
+The audit logs can also be accessed programmatically via the Reporting API. This allows for integration with external monitoring and logging systems, enabling automated analysis and alerting based on audit events. API access to audit logs is subject to the same RBAC restrictions as the Admin Portal, ensuring that only authorized users can retrieve sensitive audit information. The API documentation is available in :ref:`API Integration<API Integration>`.

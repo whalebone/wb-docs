@@ -47,7 +47,7 @@ def create_index():
     shutil.copyfile(index_rst_lang, index_rst)
 
 _PRODUCT = get_product()
-# The Private TI Feed API reference is published for these products, in every language.
+# The Private feeds API reference is published for these products, in every language.
 _HAS_PRIVATE_TI_FEED = _PRODUCT in ('Immunity', 'Aura', 'DNS4GOV')
 _EXTRA_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), '_extra')
 
@@ -83,7 +83,7 @@ def _reject_stray_at_sign(docname: str, block: str) -> None:
         raise SphinxError(
             f"{docname}: '@' in the marker block outside '{_PRIVATE_TI_FEED_URL_PLACEHOLDER}', in: "
             f"{stray!r}; the block may use '@' only in that placeholder, so this is taken for a "
-            "misspelled one (README.md, 'Private TI Feed API reference')")
+            "misspelled one (README.md, 'Private feeds API reference')")
 
 
 def _private_ti_feed_blocks(app: Sphinx, docname: str, source: list[str]) -> None:

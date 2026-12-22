@@ -7,10 +7,13 @@ Integrace API
 
   Whalebone API jsou praktický způsob, jak číst data shromažďovaná službami Whalebone a automatizovat konfiguraci různých služeb. Dokumentace API má dvě oddělená schémata. Jedno pro získávání událostí od Whalebone a druhé pro získávání a konfiguraci nastavení.
 
+.. private-ti-feed-start
+
 .. only:: Immunity or Aura or DNS4GOV
 
-  Whalebone API jsou praktický způsob, jak číst data shromažďovaná službami Whalebone a automatizovat konfiguraci různých služeb. Dokumentace API má tři oddělená schémata. Jedno pro získávání událostí od Whalebone, druhé pro získávání a konfiguraci nastavení a třetí pro správu domén ve vašem privátním deny-feedu threat intelligence.
+  Whalebone API jsou praktický způsob, jak číst data shromažďovaná službami Whalebone a automatizovat konfiguraci různých služeb. Dokumentace API má tři oddělená schémata. Jedno pro získávání událostí od Whalebone, druhé pro získávání a konfiguraci nastavení a třetí pro správu domén ve vašem privátním deny-feedu threat intelligence. Více informací o Private feeds API najdete v části :ref:`Private feeds<Private feeds>`.
 
+.. private-ti-feed-end
 
 * **Reporting API**
 
@@ -24,17 +27,9 @@ Integrace API
 
 * **Private feeds API**
 
-  Pokud chcete spravovat domény ve svém privátním deny-feedu threat intelligence, použijte `referenční dokumentaci Private feeds API. <@PRIVATE_TI_FEED_URL@>`__
+  Pokud chcete spravovat domény ve svém privátním deny-feedu threat intelligence, použijte `dokumentaci Private feeds API. <@PRIVATE_TI_FEED_URL@>`__
 
-  Pro Private feeds API vám Whalebone poskytne vše potřebné k jeho volání: hostitele API,
-  access key a secret key, ID každého vašeho feedu a v případě, že je mTLS vynuceno na vaši
-  žádost, také klientský certifikát. Pro jejich získání kontaktujte `podporu Whalebone <https://www.whalebone.io/support>`__.
-  Tyto klíče negenerujete v portálu: níže uvedené kroky pro **API keys** platí pro ostatní dvě schémata.
-
-.. toctree::
-   :hidden:
-
-   Private feeds API <@PRIVATE_TI_FEED_URL@>
+.. important:: Klíče pro Private feeds API vydává pouze podpora Whalebone. Klíče, které si vygenerujete v nabídce **API keys** v administračním portálu, s tímto API nefungují.
 
 .. private-ti-feed-end
 

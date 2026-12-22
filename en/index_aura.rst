@@ -57,6 +57,7 @@ More information about the product and company is available on the official `Wha
    :caption: Integrations
 
    api_integration
+   private_feeds
    syslog_integration
    active_directory
    snmp_monitoring

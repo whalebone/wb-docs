@@ -1,17 +1,21 @@
 
 .. _API Integration:
 
-API Integration
----------------
+API Integrations
+----------------
 .. only:: not (Immunity or Aura or DNS4GOV)
 
   Whalebone APIs are a practical way to read the data gathered by Whalebone services and to automate the configuration of various services.
   The API documentation has two separate schemas. One for getting the events from Whalebone and one for getting and configuring the settings. 
 
+.. private-ti-feed-start
+
 .. only:: Immunity or Aura or DNS4GOV
 
   Whalebone APIs are a practical way to read the data gathered by Whalebone services and to automate the configuration of various services.
-  The API documentation has three separate schemas. One for getting the events from Whalebone, one for getting and configuring the settings, and one for managing domains in your private threat intelligence deny-feed.
+  The API documentation has three separate schemas. One for getting the events from Whalebone, one for getting and configuring the settings, and one for managing domains in your private threat intelligence deny-feed. For more information about the Private feeds API, see :ref:`Private feeds<Private feeds>`.
+
+.. private-ti-feed-end
 
 * **Reporting API**
 
@@ -25,18 +29,9 @@ API Integration
 
 * **Private feeds API**
 
-  If you want to manage domains in your private threat intelligence deny-feed, use the `Private feeds API reference. <@PRIVATE_TI_FEED_URL@>`__
+  If you want to manage domains in your private threat intelligence deny-feed, use the `Private feeds API documentation. <@PRIVATE_TI_FEED_URL@>`__
 
-  For the Private feeds API, Whalebone provides everything you need to call it: the API host,
-  the access key and secret key, the ID of each of your feeds, and, where mTLS is enforced at
-  your request, the client certificate. Contact `Whalebone support <https://www.whalebone.io/support>`__
-  to get them. You do not generate these keys in the portal: the **API keys** steps below apply to
-  the other two schemas.
-
-.. toctree::
-   :hidden:
-
-   Private feeds API <@PRIVATE_TI_FEED_URL@>
+.. important:: The keys for the Private feeds API are issued only by Whalebone support. Keys that you generate under **API keys** in the Admin Portal do not work with this API.
 
 .. private-ti-feed-end
 

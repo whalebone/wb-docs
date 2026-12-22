@@ -176,6 +176,9 @@ release = '4.0.0-1'
 exclude_patterns = [
     '_build', 'Thumbs.db', '.DS_Store', 'index_immunity.rst', 'index_peacemaker.rst',
     'index_aupdns.rst', 'index_aura.rst', 'index_dns4gov.rst']
+# The Private feeds guide belongs only to the products that publish the API reference.
+if not _HAS_PRIVATE_TI_FEED:
+    exclude_patterns.append('private_feeds.rst')
 
 # The name of the Pygments (syntax highlighting) style to use.
 pygments_style = 'sphinx'

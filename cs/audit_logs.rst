@@ -32,4 +32,4 @@ V Admin portálu mohou administrátoři procházet a filtrovat zaznamenané udá
 Přístup přes API
 ================
 
-K auditním záznamům lze přistupovat také programově prostřednictvím veřejného API Whalebone. To umožňuje integraci s externími monitorovacími a logovacími systémy a automatickou analýzu či upozorňování na základě auditních událostí. Přístup k auditním záznamům přes API podléhá stejným omezením RBAC jako Admin portál, což zajišťuje, že k citlivým auditním informacím mají přístup pouze autorizovaní uživatelé. Dokumentaci k API najdete na stránce :ref:`Integrace API<Integrace API>`.
+K auditním záznamům lze přistupovat také programově prostřednictvím Reporting API. To umožňuje integraci s externími monitorovacími a logovacími systémy a automatickou analýzu či upozorňování na základě auditních událostí. Přístup k auditním záznamům přes API podléhá stejným omezením RBAC jako Admin portál, což zajišťuje, že k citlivým auditním informacím mají přístup pouze autorizovaní uživatelé. Dokumentaci k API najdete na stránce :ref:`Integrace API<Integrace API>`.

@@ -27,7 +27,7 @@ Main features:
 
 * **Master Console**: Dedicated dashboard, visible to any tenant-role user, for one-click create, move, delete, and CSV export of per-tenant query stats.
 
-* **Manage Tenants API**: Batch create, read, update, delete, hierarchy moves, and optional force-delete for external provisioning or ticketing systems.
+* **Tenant API** (Tenant Provisioning API): Batch create, read, update, delete, hierarchy moves, and optional force-delete for external provisioning or ticketing systems.
 
 * **Inherited Policies**: Parent tenants can publish Blocking Thresholds, Content Filters, Regulatory Lists, and Allow/Deny Lists that flow to descendants.
 

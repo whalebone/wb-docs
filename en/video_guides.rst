@@ -245,10 +245,10 @@ all the parameters are to be type directly into the URL address. This way, you c
 API
 ---
 
-With Whalebone API, you can integrate Whalebone into your own systems. This allows you to make use of all the advantages of Whalebone. First of all, you need to create a new key.
+With the Reporting API, you can integrate Whalebone into your own systems. This allows you to make use of all the advantages of Whalebone. First of all, you need to create a new key.
 Go to the API keys configuration from the context menu. After a new API key is created, you will see all the necessary details. The secret for the API key will never be 
 displayed again, so make sure you really copied it. You can always invalidate the API key. Just click the corresponding icon. We have a detailed interactive documentation 
-for Whalebone API. Just click the icon in the API keys overview or go directly to apidocs.whalebone.io/public. The documentation will take you through different categories 
+for the Reporting API. Just click the icon in the API keys overview or go directly to apidocs.whalebone.io/public. The documentation will take you through different categories 
 of information and settings with specific examples. The "Event" section contains all the information about threats such as types of threats and domains. You can even model 
 API calls directly in the documentation and use them right away. On top of that, the API contains certain information that isn't available in the Whalebone Portal yet, 
 such as the DNSSEC validation details. Naturally, you can access information about resolvers, such as latency, the health of the resolvers, or the usage of system resources. 

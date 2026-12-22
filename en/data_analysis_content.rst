@@ -21,7 +21,7 @@ The Filter button contains different options based on the type of data being ana
 
 .. only:: Aura or Peacemaker
 
-  .. tip:: The device ID has been assigned by the customer using the Retail API. The list of devices is in the **Retail** section of the portal.
+  .. tip:: The device ID has been assigned by the customer using the Subscriptions API. The list of devices is in the **Retail** section of the portal.
 
 Domain Categorization Change
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

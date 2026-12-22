@@ -12,7 +12,7 @@ Integrace API
   Whalebone API jsou praktický způsob, jak číst data shromažďovaná službami Whalebone a automatizovat konfiguraci různých služeb. Dokumentace API má tři oddělená schémata. Jedno pro získávání událostí od Whalebone, druhé pro získávání a konfiguraci nastavení a třetí pro správu domén ve vašem privátním deny-feedu threat intelligence.
 
 
-* Pokud chcete získávat incidenty, data DNS provozu, auditní záznamy, incidenty Identity Protection a metriky resolveru, použijte `toto schéma. <https://apidocs.whalebone.io/public/>`__
+* Pokud chcete získávat incidenty, data DNS provozu, auditní záznamy, incidenty Identity Protection a metriky resolveru, použijte `Reporting API. <https://apidocs.whalebone.io/public/>`__
 
 * Pokud chcete konfigurovat resolver, aktualizovat politiky, přidávat domény na seznamy povolených/zakázaných nebo získat nastavení, použijte `toto schéma. <https://portal.whalebone.io/api/public/v1/doc>`__
 

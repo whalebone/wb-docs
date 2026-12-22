@@ -13,7 +13,7 @@ API Integration
   Whalebone APIs are a practical way to read the data gathered by Whalebone services and to automate the configuration of various services.
   The API documentation has three separate schemas. One for getting the events from Whalebone, one for getting and configuring the settings, and one for managing domains in your private threat intelligence deny-feed.
 
-* If you want to retrieve incidents, DNS traffic data, audit logs, Identity Protection incidents, and resolver metrics use `this schema. <https://apidocs.whalebone.io/public/>`__
+* If you want to retrieve incidents, DNS traffic data, audit logs, Identity Protection incidents, and resolver metrics use the `Reporting API. <https://apidocs.whalebone.io/public/>`__
 
 * If you want to configure the resolver, update policies, add domains to allow/deny lists or get the settings, use `this schema. <https://portal.whalebone.io/api/public/v1/doc>`__  
 

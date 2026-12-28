@@ -57,7 +57,7 @@ Možnosti filtrování
 
 .. only:: Aura or Peacemaker
 
-  .. tip:: ID zařízení zákazníka přiřazuje zákazník pomocí Retail API. Seznam zařízení najdete v sekci **Retail** v portálu.
+  .. tip:: ID zařízení zákazníka přiřazuje zákazník pomocí Subscriptions API. Seznam zařízení najdete v sekci **Retail** v portálu.
 
 Export CSV
 ~~~~~~~~~~

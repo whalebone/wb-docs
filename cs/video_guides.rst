@@ -243,10 +243,10 @@ je třeba všechny parametry zadat přímo do adresy URL. Tímto způsobem můž
 API
 ---
 
-Pomocí rozhraní Whalebone API můžete integrovat Whalebone do svých vlastních systémů. Nejprve je třeba vytvořit nový klíč.
+Pomocí rozhraní Reporting API můžete integrovat Whalebone do svých vlastních systémů. Nejprve je třeba vytvořit nový klíč.
 Přejděte do konfigurace klíčů API z kontextové nabídky kliknutím na ikonu panáčka. Po vytvoření nového klíče API se zobrazí všechny potřebné údaje. Secret API klče nebude nikdy 
 znovu zobrazen, proto se ujistěte, že jste si jej skutečně a správně zkopírovali. Klíč API můžete kdykoli zneplatnit. Stačí kliknout na příslušnou ikonu. K dispozici máme podrobnou interaktivní dokumentaci 
-pro rozhraní Whalebone API dostupnou na apidocs.whalebone.io/public, nebo pomocí kliknutí na ikonu otazníku. Dokumentace vás provede různými kategoriemi 
+pro rozhraní Reporting API dostupnou na apidocs.whalebone.io/public, nebo pomocí kliknutí na ikonu otazníku. Dokumentace vás provede různými kategoriemi 
 informací a nastavení s konkrétními příklady. Část "Event" obsahuje veškeré informace o hrozbách, například typy hrozeb a domény. Můžete dokonce modelovat 
 API volání přímo v dokumentaci a ihned je používat. Kromě toho rozhraní API obsahuje určité informace, které zatím nejsou k dispozici na portálu Whalebone, 
 například podrobnosti o ověřování DNSSEC. Samozřejmě můžete přistupovat k informacím o resolverech, jako je latence, stav resolverů nebo využití systémových prostředků. 

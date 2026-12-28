@@ -43,9 +43,9 @@ Next, you need to activate the pipenv virtual environmet by executing `pipenv sh
 1. Create a pull request in GitHub to get your changes to the `master` branch.
 1. Once the pull request has been approved and merged, your changes will be automatically published to all product-specific documentations in Read the Docs.
 
-## Private TI Feed API reference
+## Private feeds API reference
 
-The Private TI Feed API reference is a standalone [Redoc](https://github.com/Redocly/redoc) page, published for the Immunity, Aura and DNS4GOV products, in English and Czech: the reference itself is in English; the page that links to it and the reference's link back to the documentation are translated. It is not an RST page: Sphinx copies it verbatim into the HTML output.
+The Private feeds API reference is a standalone [Redoc](https://github.com/Redocly/redoc) page, published for the Immunity, Aura and DNS4GOV products, in English and Czech: the reference itself is in English; the page that links to it and the reference's link back to the documentation are translated. It is not an RST page: Sphinx copies it verbatim into the HTML output.
 
 - The files live in `_extra/api/private-ti-feed/`: `index.html`, `openapi.yaml`, `redoc.standalone.js`, and `redoc.LICENSE.txt`.
 - `html_extra_path` is set only for Immunity, Aura and DNS4GOV, in `conf_base.py` (`_HAS_PRIVATE_TI_FEED`), so both languages get it. Peacemaker does not contain the page. The ePub build excludes these files through `epub_exclude_files`; the reference is HTML-only.

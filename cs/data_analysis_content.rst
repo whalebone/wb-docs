@@ -21,7 +21,7 @@ Tlačítko Filtrovat obsahuje různé možnosti podle typu analyzovaných dat. P
 
 .. only:: Aura or Peacemaker
 
-  .. tip:: ID zařízení přiřazuje zákazník pomocí Retail API. Seznam zařízení najdete v sekci **Retail** v portálu.
+  .. tip:: ID zařízení přiřazuje zákazník pomocí Subscriptions API. Seznam zařízení najdete v sekci **Retail** v portálu.
 
 Změna kategorizace domény
 ~~~~~~~~~~~~~~~~~~~~~~~~~

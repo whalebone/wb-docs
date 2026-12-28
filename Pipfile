@@ -4,7 +4,7 @@ verify_ssl = true
 name = "pypi"
 
 [packages]
-docutils = "==0.21.2"
+docutils = "==0.23.1"
 sphinx-rtd-theme = "*"
 furo = "*"
 sphinx = "*"
